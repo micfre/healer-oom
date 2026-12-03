@@ -170,6 +170,70 @@ for _, spell in ipairs({
 end
 print('ok - a spell that is not on the list announces nothing, and a self-resurrect is not on the list')
 
+-- The spell names are the fallback for an ID that is not on the list.
+-- When the cast starts, the client names the cast in progress,
+-- UnitCastingInfo("player"), and one of the five names makes the cast a
+-- resurrection. Each row is one name of the list, on an ID the addon
+-- does not know. The ID decides first: a listed spell announces under
+-- any name the client gives it.
+for _, spell in ipairs(RESURRECTION_SPELLS) do
+    local game = world()
+    game.spells[12345] = spell[2]
+    resurrect(game, "Tank", "cast-1", 12345)
+    game:Advance(0.5)
+    local sent = game.chat.sent
+    assert(#sent == 1 and sent[1].text == "Resurrecting Tank.",
+        'an ID not on the list must announce when the client names the cast "' .. spell[2] .. '", not ' .. #sent .. ' lines')
+end
+game = world()
+game.spells[RESURRECTION] = "Auferstehung"
+resurrect(game, "Tank")
+game:Advance(0.5)
+assert(#game.chat.sent == 1 and game.chat.sent[1].text == "Resurrecting Tank.",
+    'a spell on the list must announce under any name the client gives it')
+print('ok - a spell ID that is not on the list announces when the client names the cast with one of the five names')
+
+-- The name fallback needs a name the addon may read. An ID that is not
+-- on the list announces nothing when the client does not name the cast,
+-- when the client hides the name, when UnitCastingInfo raises, and on a
+-- build without UnitCastingInfo. On such a build the list still works:
+-- the five IDs need no name.
+local game = world()
+castSent(game, "Tank", "cast-1", 12345)
+game.spells[12345] = "Revive"
+game.player.casting = nil
+castStarted(game, "cast-1", 12345)
+game:Advance(1)
+assert(#game.chat.sent == 0, 'an ID not on the list must announce nothing when the client does not name the cast')
+
+game = world()
+game.player.casting = { castID = "cast-1", spellID = 12345, name = game.secret:Wrap("Revive") }
+game:Fire("UNIT_SPELLCAST_SENT", "player", "Tank", "cast-1", 12345)
+game:Fire("UNIT_SPELLCAST_START", "player", "cast-1", 12345)
+game:Advance(1)
+assert(#game.chat.sent == 0, 'a hidden spell name is no name: the ID not on the list must announce nothing')
+
+game = world()
+local casting = UnitCastingInfo
+UnitCastingInfo = function() error("UnitCastingInfo: the client refused") end
+resurrect(game, "Tank", "cast-1", 12345)
+game:Advance(1)
+assert(#game.chat.sent == 0, 'a raising UnitCastingInfo must cost the name and nothing else: nothing may go out')
+UnitCastingInfo = casting
+resurrect(game, "Tank", "cast-2", RESURRECTION)
+game:Advance(0.5)
+assert(#game.chat.sent == 1 and game.chat.sent[1].at == 1.5, 'and the list must still send the line, on the next poll')
+
+game = world(nil, function(w) w:RemoveApi("UnitCastingInfo") end)
+resurrect(game, "Tank", "cast-1", 12345)
+game:Advance(1)
+assert(#game.chat.sent == 0, 'a build without UnitCastingInfo announces nothing for an ID not on the list')
+resurrect(game, "Tank", "cast-2", RESURRECTION)
+game:Advance(0.5)
+assert(#game.chat.sent == 1 and game.chat.sent[1].text == "Resurrecting Tank.",
+    'a build without UnitCastingInfo still announces the spells on the list')
+print('ok - the name fallback needs a plain name from UnitCastingInfo; without it the list still works')
+
 -- A cast start exactly two seconds after the cast was sent is still the
 -- cast that was sent: the limit is two seconds, and the line goes out.
 game = world()

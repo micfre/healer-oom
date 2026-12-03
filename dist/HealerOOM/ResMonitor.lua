@@ -14,8 +14,11 @@
 --
 -- The spells. A resurrection is known by its spell ID. The list holds
 -- the five of the specification: Resurrection, Redemption, Ancestral
--- Spirit, Rebirth, and Revive. A self-resurrect spell is not on the
--- list, so it never announces.
+-- Spirit, Rebirth, and Revive. The names of the same five are the
+-- fallback for an ID that is not on the list: when the cast starts, the
+-- client names the cast in progress, UnitCastingInfo("player"), and the
+-- name is compared with the five. A self-resurrect spell is not on the
+-- list and has none of the names, so it never announces.
 --
 -- The guard. The recipient may be a value the game hides. A hidden
 -- value is never compared, looked into, or branched on. The secret
@@ -30,6 +33,16 @@
 -- message only. This module is the one place that does it.
 
 local _, ns = ...
+
+-- Calls a game function through a type check and a protected call, and
+-- answers its first value, or nil when the function is absent, when it
+-- raises, or when it answers nothing.
+local function ask(fn, ...)
+    if type(fn) ~= "function" then return nil end
+    local ok, value = pcall(fn, ...)
+    if not ok then return nil end
+    return value
+end
 
 -- Whether the guard says a value is hidden. This is the one place a
 -- value the game may hide is examined, and it examines nothing but the
@@ -68,9 +81,24 @@ local SPELLS = {
     [50769] = true,
 }
 
--- Whether the spell of a cast is a resurrection.
+-- The same five spells by name, for an ID that is not on the list.
+local NAMES = {
+    Resurrection = true,
+    Redemption = true,
+    ["Ancestral Spirit"] = true,
+    Rebirth = true,
+    Revive = true,
+}
+
+-- Whether the spell of a cast is a resurrection: by its ID when the ID
+-- is on the list, and otherwise by the name the client gives the cast in
+-- progress at this moment, UnitCastingInfo("player"). The name goes
+-- through the guard, and a hidden name is no name: it is never compared.
 local function isResurrection(spellID)
-    return SPELLS[spellID] == true
+    if SPELLS[spellID] == true then return true end
+    local name = ask(UnitCastingInfo, "player")
+    if hidden(name) then return false end
+    return type(name) == "string" and NAMES[name] == true
 end
 
 -- Raises the line with the name in place of %t.
