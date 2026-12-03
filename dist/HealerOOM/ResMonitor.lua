@@ -29,6 +29,17 @@
 -- The cast ID and the spell ID go through the same guard before they
 -- are compared, so a comparison never touches a hidden value.
 --
+-- The name for %t. A recipient the addon can read as a name is the
+-- name: the recipient of the cast, as the game gave it at cast sent. A
+-- recipient that is no name, hidden or not, hands the question to the
+-- current target at the moment the cast starts. The name of the target
+-- is used when the target is a dead player at that moment and the game
+-- shows its name. Otherwise "a group member" replaces %t. So the group
+-- hears of the resurrection either way, and nobody is named on a
+-- guess. The three questions to the game go through type checks and
+-- protected calls, and the name of the target goes through the guard,
+-- because the client can hide the name of a unit.
+--
 -- %t is replaced by the name, at every occurrence, in the resurrecting
 -- message only. This module is the one place that does it.
 
@@ -101,8 +112,28 @@ local function isResurrection(spellID)
     return type(name) == "string" and NAMES[name] == true
 end
 
+-- A plain text: the value itself when the guard says it is plain and it
+-- is a string with text in it, and nil otherwise.
+local function plainText(value)
+    if hidden(value) then return nil end
+    if type(value) ~= "string" or value == "" then return nil end
+    return value
+end
+
+-- The name of the current target when the target is a dead player and
+-- the game shows its name, and nil otherwise. Each question goes to the
+-- game through a type check and a protected call, and the name goes
+-- through the guard.
+local function targetName()
+    if ask(UnitIsPlayer, "target") ~= true then return nil end
+    if ask(UnitIsDeadOrGhost, "target") ~= true then return nil end
+    return plainText(ask(UnitName, "target"))
+end
+
 -- Raises the line with the name in place of %t.
-local function raise(name)
+local function raise(recipient)
+    local name = plainText(recipient)
+    if name == nil then name = targetName() or "a group member" end
     local text = ns.GetSetting("resurrectMessage"):gsub("%%t", function() return name end)
     ns.Announcer.Request("RESURRECT", text)
 end

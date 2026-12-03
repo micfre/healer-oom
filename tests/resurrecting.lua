@@ -275,3 +275,57 @@ sent = game.chat.sent
 assert(#sent == 1 and sent[1].text == "Resurrecting Tank." and sent[1].at == 2.5,
     'a cast start exactly two seconds after the cast was sent must send the line, at 2.5')
 print('ok - a cast start exactly two seconds after the cast was sent still sends the line')
+
+-- A hidden recipient never goes into the line. The client can hide the
+-- recipient of a cast, as a conditional secret. The monitor asks the
+-- secret guard about it, and nothing else. When it is hidden, the
+-- monitor looks at the current target when the cast starts: the name of
+-- the target is used when the target is a dead player at that moment
+-- and the game shows its name. Otherwise "a group member" replaces %t.
+-- The line goes out either way: the group still hears that a
+-- resurrection starts. Each row is one target at the cast start.
+local HIDDEN_RECIPIENT = {
+    { "a dead player who is the target", "Resurrecting Rogue.", function(target)
+        target.exists, target.isPlayer, target.dead, target.name = true, true, true, "Rogue"
+    end },
+    { "a living player who is the target", "Resurrecting a group member.", function(target)
+        target.exists, target.isPlayer, target.dead, target.name = true, true, false, "Rogue"
+    end },
+    { "no target", "Resurrecting a group member.", function(target) end },
+    { "a dead creature who is the target", "Resurrecting a group member.", function(target)
+        target.exists, target.isPlayer, target.dead, target.name = true, false, true, "Skeleton"
+    end },
+    { "a dead player whose name the game hides", "Resurrecting a group member.", function(target, game)
+        target.exists, target.isPlayer, target.dead = true, true, true
+        target.name = game.secret:Wrap("Rogue")
+    end },
+}
+for _, case in ipairs(HIDDEN_RECIPIENT) do
+    local game = world()
+    case[3](game.target, game)
+    resurrect(game, game.secret:Wrap("Tank"))
+    game:Advance(0.5)
+    local sent = game.chat.sent
+    assert(#sent == 1 and sent[1].text == case[2],
+        'with a hidden recipient and ' .. case[1] .. ', the line must be "' .. case[2] .. '", not ' .. #sent .. ' lines')
+end
+print('ok - a hidden recipient names the dead player who is the target, or "a group member"')
+
+-- A recipient that is no name, absent or empty, is no name for the line
+-- either. It hands the question to the target the way a hidden
+-- recipient does, and "a group member" replaces %t when the target is
+-- no dead player. The line never shows an empty name.
+game = world()
+game.target.exists, game.target.isPlayer, game.target.dead, game.target.name = true, true, true, "Rogue"
+castSent(game, nil, "cast-1", RESURRECTION)
+castStarted(game, "cast-1", RESURRECTION)
+game:Advance(0.5)
+assert(#game.chat.sent == 1 and game.chat.sent[1].text == "Resurrecting Rogue.",
+    'an absent recipient must hand the question to the target, and the dead player who is the target is named')
+game = world()
+castSent(game, "", "cast-1", RESURRECTION)
+castStarted(game, "cast-1", RESURRECTION)
+game:Advance(0.5)
+assert(#game.chat.sent == 1 and game.chat.sent[1].text == "Resurrecting a group member.",
+    'an empty recipient must not go into the line: "a group member" replaces %t')
+print('ok - a recipient that is absent or empty names the target or a group member, never an empty name')
