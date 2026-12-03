@@ -13,7 +13,7 @@ docker run --rm -v "$PWD:/w" -w /w nickblah/lua:5.1 lua tests/runtime.lua
 Every suite and luacheck in one command:
 
 ```sh
-set -e; for suite in runtime simulation context manareader manamonitor announcer death resurrecting manifest; do docker run --rm -v "$PWD:/w" -w /w nickblah/lua:5.1 lua "tests/$suite.lua"; done
+set -e; for suite in runtime simulation context manareader manamonitor announcer death resurrecting options manifest; do docker run --rm -v "$PWD:/w" -w /w nickblah/lua:5.1 lua "tests/$suite.lua"; done
 docker run --rm -v "$PWD:/w" -w /w pipelinecomponents/luacheck luacheck dist/HealerOOM
 ```
 
@@ -28,13 +28,14 @@ Luacheck does **not** enforce the Lua 5.1 syntax. It accepts `//`, bitwise opera
 | Suite | What it covers |
 | --- | --- |
 | `runtime.lua` | The entry point: the addon table, the defaults after a fresh login, the fallback to the default for a wrong saved value, the setters, the account-wide table, the quiet load, and the poll timer. |
-| `simulation.lua` | The headless game simulation itself: secrets, the clock, frames, the event furnace, the chat recorder, the group, the instance, the game messages, the cast in progress, the absent APIs, slash commands, add-on metadata, and the count of the reads of the mana. A failure here is a failure of the simulation, not of the addon. |
+| `simulation.lua` | The headless game simulation itself: secrets, the clock, frames, the event furnace, the chat recorder, the group, the instance, the game messages, the cast in progress, the absent APIs, slash commands, add-on metadata, the count of the reads of the mana, the settings spy, the show and hide scripts, and the widgets of the options page. A failure here is a failure of the simulation, not of the addon. |
 | `context.lua` | The gates: every gate in the order of the specification, the first failing gate, the three group types as exact matches, the role as the only healer test, the battleground and arena rules, the only-in-instance option, the channel, the lockdown, the alive gate, and gate 9 with and without an answer from the mana reader. |
 | `manareader.lua` | The mana reader: strategy A when the numbers pass the guard, every predicate at its boundary, strategy C by name, by text, and by number, only in combat, once in 60 seconds, the re-test after combat, the state line and the answer for gate 9, the exact percent while the page-shown switch is on, and that no path touches a secret number. |
 | `manamonitor.lua` | The mana lines: low mana at or below the threshold and above zero, out of mana below its threshold and above zero, nothing at exactly zero, the double crossing, the re-arm at the threshold plus ten, the same line at most once in 30 seconds, three seconds between any two lines, the drop of a waiting line, combat, gate 9, how many predicates a poll asks, and the line from a failed cast under strategy C. |
 | `announcer.lua` | The queue and the send: the routing to Party, Raid, and a custom channel, the three-second spacing, the drop of a line that is too old or no longer true, with the reason its check names, the drop with a reason on an unavailable channel, under lockdown, with the restriction state above zero, and on a refused send, the priority by pairs and with all four lines waiting, the call-back on send, the repeat gap of a mana line, and that Say is never used. |
 | `death.lua` | The death line: once per death, again after the player is alive, the suppression and the clearing of the other lines while dead, and no line when any gate fails. |
 | `resurrecting.lua` | The resurrecting line: the record at cast sent and the line at cast start within two seconds, the spell ID list and the name fallback, the target change after the cast sent, the hidden recipient with the dead player who is the target or "a group member", the self-resurrect that is not on the list, the end of a cast that sends no correction, the waiting line dropped when its cast ends inside the wait, a line for every cast start, `%t` at every occurrence and in no other message, and the cast events of another unit. |
+| `options.lua` | The options page: the registration through the settings API, with the retry on PLAYER_LOGIN; the rows in the order of the specification, each with its note; the saved values shown; every control writing through the setters; the drop-downs through the menu utility; the name box only for a custom channel; the sliders; the message boxes with the grey hint; the status block for each failing gate; the exact percent only while the page is shown; the two-click reset; the macro text; and the version. |
 | `manifest.lua` | The shipped folder: every directive of the specification, the one saved variable, no icon, no dependency, the file order, no stray file, and that only the Announcer mentions the chat-send API. |
 
 Later tickets add their suites to the list in the CI workflow, to this table, and to the loop above.
@@ -282,6 +283,40 @@ tip:GetWidth()                     -- the width the layout engine computes
 The layout engine computes the width of a frame from the text of its font strings and its padding. `game.layout.Width(frame)` is the function, and a suite may replace it. `game.layout.charWidth` is the width of a character. `game.layout.secret = true` makes every computed width a secret, which is how the client closes the curve probe. A frame with `SetWidth` answers that width. A hidden frame without a width of its own answers `0`.
 
 A frame that took a secret has `HasSecretValues() == true`, and `SetToDefaults()` clears it.
+
+`Show()`, `Hide()`, and `SetShown(flag)` fire the `OnShow` and `OnHide` scripts of a frame, once per change. A child that is shown in its own right hears them too when its parent changes. A frame that is created shown hears nothing. `SetParent(frame)` moves a frame from one parent to another, and `IsVisible()` follows the chain of parents.
+
+A template the build lacks makes `CreateFrame` raise, as the client does for an unknown frame type. The templates the fakes know are in `game.templates`. `game:RemoveTemplate(name)` takes one away for a scenario, and `game:RestoreTemplate(name)` brings it back. The options service adds the widget templates to the list: `UICheckButtonTemplate`, `UIPanelButtonTemplate`, `InputBoxTemplate`, `WowStyle1DropdownTemplate`, and `WowStyle2DropdownTemplate`.
+
+A font string keeps its colour (`SetTextColor`, `GetTextColor`), its font object (`SetFontObject`, `GetFontObject`), its wrap flag, its justification, and a height or a width of its own. The fonts of the client exist as plain tables: `GameFontNormal`, `GameFontHighlight`, `GameFontNormalLarge`, and `GameFontHighlightSmall`. So a suite can ask which font a text uses.
+
+### The options page
+
+The page of the addon is a canvas that the game registers through the settings API. `game:ShowPage(frame)` does what the options window does when the player opens the category: it re-parents the frame to `game.settingsCanvas`, anchors it on all sides, shows it, and calls `OnRefresh`. `game:HidePage(frame)` does what leaving the category does: the frame loses its parent, its anchors, and its shown state. The page is the global `HealerOOMOptions`.
+
+**The settings API** (`game.settings`, in `tests/fake/options.lua`)
+
+| Field or call | Meaning |
+| --- | --- |
+| `game.settings.calls` | Every call of the settings API, in order: `{ name, args, count, at }`. `name` is the function, `args` the arguments, `count` how many were passed, and `at` the time. |
+| `game.settings.categories` | The categories registered under AddOns. |
+| `game.settings.fail` | The name of one function that raises, as the client does when it refuses a call. `nil` sends every call through. |
+| `game.settings.legacy` | How often one of the old interface-options functions was called. The functions exist and count. The addon must leave the count at zero. |
+
+`Settings.RegisterCanvasLayoutCategory(frame, name)` answers a category with `GetID()` and `GetName()`, and each category gets its own id. `Settings.RegisterAddOnCategory(category)`, `Settings.OpenToCategory(id, element)`, and `Settings.GetCategory(name)` record their call. `game:RemoveApi("Settings")` takes the whole API away for a session, as a build without it would.
+
+**The widgets** (`tests/fake/options.lua`)
+
+A frame of a widget type gets the methods of that widget. A suite finds the rows as the player reads them: the row frames are the children of the page, in order, and each row holds its texts and its controls.
+
+| Widget | Calls of a suite |
+| --- | --- |
+| Check box | `check:Click()` flips the box first and fires `OnClick` after, as the client does. `GetChecked()` answers `true` or `false`. |
+| Button | `button:GetText()`; `button:Click()` fires `OnClick`. |
+| Slider | `slider:SetValue(value)` stores the value inside the range and fires `OnValueChanged(self, value)`. The fields `min`, `max`, `step`, `orientation`, and `thumb` answer what the page set. |
+| Edit box | `box:SetText(text)` and `box:Type(text)` fire `OnTextChanged(self)`. `SetMaxLetters(n)` cuts every text at `n` letters. `GetTextColor()` answers the colour. `box:SetFocus()` and `box:ClearFocus()` fire `OnEditFocusGained` and `OnEditFocusLost`. |
+| Drop-down button | `dropdown:Click()` opens the menu and runs the generator of `SetupMenu`. The menu is `dropdown.menu`: `radios` and `buttons`, each with `text`, `data`, `isSelected`, and `setSelected` or `callback`. `radio:Select()` runs the callback, makes the text of the button the text of the radio, and closes the menu. `dropdown:GenerateMenu()` builds the menu again and puts the text on the selection, as the client asks for after a change made outside the menu. `GetText()` answers the text of the selected radio, or the text of `SetDefaultText`. |
+| Texture | `frame:CreateTexture(name, layer)`; `SetColorTexture`, `SetTexture`, `SetAllPoints`, `SetPoint`, `SetSize`. |
 
 ### Type slash commands
 

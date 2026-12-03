@@ -39,4 +39,11 @@ globals = {
     "UnitCastingInfo",
     "UnitIsPlayer",
     "UnitName",
+    -- The options page: the settings API, the parent of its canvas, the
+    -- fonts of its rows, and the version of the manifest.
+    "Settings",
+    "UIParent",
+    "GameFontNormal",
+    "GameFontHighlight",
+    "GetAddOnMetadata",
 }
