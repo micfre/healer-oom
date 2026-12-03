@@ -16,4 +16,6 @@ globals = {
     "SLASH_OOM2",
     -- Game services that the addon reads.
     "CreateFrame",
+    "C_Timer",
+    "GetTime",
 }

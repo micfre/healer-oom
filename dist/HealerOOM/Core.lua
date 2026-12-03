@@ -1,8 +1,8 @@
 -- Core of Healer OOM: the entry point of the addon. It creates the
 -- namespace, keeps the constants and the defaults of the settings,
--- validates every setting through one function, and loads and validates
--- the saved table when the addon loads. Every later module hangs off
--- what Core prepares.
+-- validates every setting through one function, loads and validates
+-- the saved table when the addon loads, and owns the poll timer. Every
+-- later module hangs off what Core prepares.
 
 -- The game hands every file of one addon the addon's name as the first
 -- vararg and the same private table as the second. That table is the
@@ -145,13 +145,42 @@ function ns.GetSetting(key)
     return cleanedSetting(key, value)
 end
 
+-- The poll timer. Core owns it. A module that needs a tick registers a
+-- poller here, and Core hands every tick to the pollers in the order in
+-- which they registered. The ticker starts on PLAYER_LOGIN, when the
+-- player is in the world, and runs for the rest of the session. The
+-- addon polls every half second, as the specification fixes it.
+ns.POLL_INTERVAL = 0.5
+local pollers = {}
+
+function ns.OnPoll(poller)
+    pollers[#pollers + 1] = poller
+end
+
+local function poll()
+    local now = GetTime()
+    for _, poller in ipairs(pollers) do
+        poller(now)
+    end
+end
+
+-- The timer API is reached through a type check and a protected call. On
+-- a build without it the addon does not poll, and nothing else changes.
+local function startPoll()
+    if type(C_Timer) ~= "table" or type(C_Timer.NewTicker) ~= "function" then return end
+    pcall(C_Timer.NewTicker, ns.POLL_INTERVAL, poll)
+end
+
 -- The one event frame of Core. Some events do not exist on a given
 -- build of the client, and the client raises on an unknown event, so
--- the registration goes through a protected call.
+-- every registration goes through a protected call.
 local events = CreateFrame("Frame")
 pcall(events.RegisterEvent, events, "ADDON_LOADED")
+pcall(events.RegisterEvent, events, "PLAYER_LOGIN")
 events:SetScript("OnEvent", function(_, event, addOnName)
     if event == "ADDON_LOADED" and addOnName == ADDON_NAME then
         loadSavedTable()
+    elseif event == "PLAYER_LOGIN" then
+        startPoll()
     end
 end)
