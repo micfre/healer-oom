@@ -233,3 +233,55 @@ game:Advance(0.5)
 assert(#game.chat.sent == 2 and game.chat.sent[2].at == 17.5,
     'after a poll reads the role Healer again, the next death sends the line, at 17.5')
 print('ok - the death line follows a role change without a reload')
+
+-- A login while the player is already dead, as after a reload during a
+-- death. No PLAYER_DEAD fires, and the game answers UnitIsDeadOrGhost.
+-- The monitor starts dead and disarmed: gate 7 holds the other lines, and
+-- no death line goes out, because it is the same death and the group
+-- heard it. The death request path stays quiet: nothing is raised and
+-- nothing is dropped. PLAYER_ALIVE re-arms the monitor, and the next
+-- death sends the line again.
+local game = ADDON()
+game.player.role = "HEALER"
+game.group:SetParty(5)
+game.player.dead = true
+game:Login()
+assert(#game.chat.sent == 0, 'no death line may go out on a login while dead')
+game:Advance(10)
+assert(#game.chat.sent == 0 and #game.printed == 0 and HealerOOM.Announcer.LastDrop() == nil,
+    'the death request path must stay quiet after a login while dead')
+HealerOOM.Announcer.Request("RESURRECT", "Resurrecting %t.")
+game:Advance(0.5)
+local dropped = HealerOOM.Announcer.LastDrop()
+assert(#game.chat.sent == 0 and dropped ~= nil and dropped.kind == "RESURRECT" and dropped.reason == "you are dead",
+    'gate 7 must hold the other lines while the player is dead after a login')
+revive(game)
+game:Advance(0.5)
+die(game)
+game:Advance(0.5)
+assert(#game.chat.sent == 1 and game.chat.sent[1].text == "Healer has died." and game.chat.sent[1].at == 11.5,
+    'after PLAYER_ALIVE, the next death must send the line again, at 11.5')
+
+-- A ghost is dead to the game as well, and a ghost who logs in comes back
+-- through PLAYER_UNGHOST.
+game = ADDON()
+game.player.role = "HEALER"
+game.group:SetParty(5)
+game.player.ghost = true
+game:Login()
+game:Advance(1)
+assert(#game.chat.sent == 0, 'no death line may go out on a login as a ghost')
+unghost(game)
+game:Advance(0.5)
+die(game)
+game:Advance(0.5)
+assert(#game.chat.sent == 1 and game.chat.sent[1].at == 2.0, 'after PLAYER_UNGHOST, the next death must send the line again, at 2.0')
+
+-- An unreadable answer leaves the monitor armed, as before: a death
+-- after the login sends the line without an event of life in between.
+game = world(nil, function(w) w:RemoveApi("UnitIsDeadOrGhost") end)
+die(game)
+game:Advance(0.5)
+assert(#game.chat.sent == 1 and game.chat.sent[1].at == 0.5,
+    'when the game does not answer UnitIsDeadOrGhost at login, the monitor stays armed')
+print('ok - a login while dead starts the monitor dead without a death line, and PLAYER_ALIVE re-arms it')

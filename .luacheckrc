@@ -25,6 +25,7 @@ globals = {
     "IsInInstance",
     "C_PvP",
     "GetChannelName",
+    "UnitIsDeadOrGhost",
     "C_ChatInfo",
     "C_RestrictedActions",
     "Enum",

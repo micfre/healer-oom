@@ -171,7 +171,7 @@ Each knob is a field of `game`. Set it, then fire the event or advance the clock
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `role` | `"NONE"` | `UnitGroupRolesAssigned`: `"HEALER"`, `"TANK"`, `"DAMAGER"`, or `"NONE"`. |
-| `dead`, `ghost` | `false` | `UnitIsDead`, `UnitIsGhost`, `UnitIsDeadOrGhost`: the life state. The addon follows the events `PLAYER_DEAD`, `PLAYER_ALIVE`, and `PLAYER_UNGHOST` and does not read these. Set them to keep the world coherent with the events a scenario fires. |
+| `dead`, `ghost` | `false` | `UnitIsDead`, `UnitIsGhost`, `UnitIsDeadOrGhost`: the life state. The addon follows the events `PLAYER_DEAD`, `PLAYER_ALIVE`, and `PLAYER_UNGHOST`, and reads the life state once, on `PLAYER_LOGIN`, to learn whether the player was already dead. Set the knobs to keep the world coherent with the events a scenario fires. |
 | `inCombat` | `false` | `InCombatLockdown()` and `UnitAffectingCombat`: the combat state. |
 | `name` | `"Healer"` | `UnitName`. Store `game.secret:Wrap("Tank")` to hide a name. |
 | `exists`, `isPlayer` | `true` | `UnitExists`, `UnitIsPlayer`. `game.target.exists` is `false` until a scenario gives a target. |
