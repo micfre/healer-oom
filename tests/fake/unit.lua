@@ -22,6 +22,9 @@
 --   secret     true: the mana comes out as a secret. The default.
 --   maxSecret  true: the maximum comes out as a secret. Off by default.
 --   hasMana    UnitHasPowerType("player", 0). The default is true.
+--   reads      How often the game was asked for the player's mana, by
+--              UnitPower("player", 0). The simulation counts, so a suite
+--              can prove how many predicates the addon asked for.
 return function(world)
     local function record(token)
         return {
@@ -48,7 +51,7 @@ return function(world)
     world.target.exists = false
     world.target.name = "Target"
 
-    world.mana = { secret = true, maxSecret = false, hasMana = true, current = 50000, max = 100000 }
+    world.mana = { secret = true, maxSecret = false, hasMana = true, current = 50000, max = 100000, reads = 0 }
 
     local function unit(token)
         local found = world.units[token]
@@ -123,6 +126,7 @@ return function(world)
 
     function UnitPower(token, powerType)
         if isPlayerMana(token, powerType) then
+            world.mana.reads = world.mana.reads + 1
             local value = world.mana.current
             if world.mana.secret then return world.secret:Wrap(value) end
             return value

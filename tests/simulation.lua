@@ -184,6 +184,20 @@ game.mana.hasMana = false
 assert(UnitHasPowerType("player", 0) == false, 'the hasMana knob must answer for a class without mana')
 print('ok - the mana is secret by default, the maximum plain, and the knobs turn both')
 
+-- The simulation counts how often the game is asked for the player's
+-- mana. Every UnitPower call for "player" and mana counts, and nothing
+-- else does: not the maximum, not another unit, not another power type.
+-- A suite reads the count before and after a window of polls, so it can
+-- prove how many predicates the addon asked for.
+local reads = game.mana.reads
+UnitPower("player", 0)
+UnitPower("player", 0)
+UnitPowerMax("player", 0)
+UnitPower("party1", 0)
+UnitPower("target", 1)
+assert(game.mana.reads == reads + 2, 'only a read of the player\'s mana counts, not ' .. (game.mana.reads - reads))
+print('ok - the simulation counts the reads of the player\'s mana')
+
 -- The two table tests of the secret system answer for plain tables and
 -- for tables that hold secrets.
 assert(issecrettable({}) == false and canaccesstable({}) == true,
@@ -546,6 +560,42 @@ game.player.inCombat = false
 assert(InCombatLockdown() == false, 'out of combat the lockdown is off')
 print('ok - the role, life, and combat knobs answer their API')
 
+-- Game messages. When a cast fails, the client shows a red message and
+-- fires UI_ERROR_MESSAGE with the type of the error and its text.
+-- GetGameMessageInfo answers the name of the global string behind a
+-- type, and nothing for a type it does not know. The global string and
+-- the LE_GAME_ERR number are the client's, so a suite fires the event
+-- as the client does: game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA).
+-- The number is a fact of the client, not of the addon: a suite may
+-- move a type to another number, as a patch does, through
+-- game.messages.errors.
+assert(type(LE_GAME_ERR_OUT_OF_MANA) == "number" and type(ERR_OUT_OF_MANA) == "string",
+    'the client must carry the number and the text of the out-of-mana error')
+assert(LE_GAME_ERR_OUT_OF_MANA ~= LE_GAME_ERR_OUT_OF_RANGE and ERR_OUT_OF_MANA ~= ERR_OUT_OF_RANGE,
+    'two errors must differ in their number and in their text')
+local calls = game.messages.calls
+assert(GetGameMessageInfo(LE_GAME_ERR_OUT_OF_MANA) == "ERR_OUT_OF_MANA",
+    'GetGameMessageInfo must answer the name of the global string behind a type')
+assert(GetGameMessageInfo(LE_GAME_ERR_OUT_OF_RANGE) == "ERR_OUT_OF_RANGE", 'and behind another type')
+assert(game.messages.calls == calls + 2, 'the simulation must count the calls of GetGameMessageInfo')
+assert(GetGameMessageInfo(1000) == nil, 'a type the client does not know answers nothing')
+game.messages.errors[77] = { name = "ERR_OUT_OF_MANA", text = "Not enough mana" }
+assert(GetGameMessageInfo(77) == "ERR_OUT_OF_MANA", 'a suite may move an error type to another number')
+game.messages.errors[77] = nil
+assert(GetGameMessageInfo(77) == nil, 'and take it away again')
+game:RemoveApi("GetGameMessageInfo")
+assert(GetGameMessageInfo == nil, 'RemoveApi must take GetGameMessageInfo away')
+game:RestoreApi("GetGameMessageInfo")
+assert(type(GetGameMessageInfo) == "function", 'RestoreApi must bring GetGameMessageInfo back')
+game:RemoveApi("ERR_OUT_OF_MANA")
+assert(ERR_OUT_OF_MANA == nil, 'RemoveApi must take a global string away')
+game:RestoreApi("ERR_OUT_OF_MANA")
+game:RemoveApi("LE_GAME_ERR_OUT_OF_MANA")
+assert(LE_GAME_ERR_OUT_OF_MANA == nil, 'RemoveApi must take a global number away')
+game:RestoreApi("LE_GAME_ERR_OUT_OF_MANA")
+assert(type(LE_GAME_ERR_OUT_OF_MANA) == "number", 'RestoreApi must bring the number back')
+print('ok - GetGameMessageInfo answers the name of an error type, and the globals can be taken away')
+
 -- An API that may be absent. game:RemoveApi(name) takes a global or a
 -- field of a global away, as a build without that API would;
 -- game:RestoreApi(name) brings it back.
@@ -583,6 +633,18 @@ assert(GetAddOnMetadata("HealerOOM", "Title") == "Healer OOM", 'the title comes 
 assert(GetAddOnMetadata("HealerOOM", "Nope") == nil, 'an unknown field answers nil')
 assert(GetAddOnMetadata("OtherAddon", "Version") == nil, 'another addon answers nil')
 print('ok - GetAddOnMetadata answers from the manifest')
+
+-- The functions of the secret system are globals of the client, and
+-- every session installs them again. A suite that takes one away in one
+-- session, game:RemoveApi("issecretvalue"), gets it back in the next.
+game:RemoveApi("issecretvalue")
+assert(issecretvalue == nil, 'RemoveApi must take issecretvalue away')
+local renewed = dofile('tests/addon.lua')()
+assert(type(issecretvalue) == "function" and issecretvalue(renewed.secret:Wrap(1)) == true,
+    'a new session must install the functions of the secret system again')
+assert(type(hasanysecretvalues) == "function" and hasanysecretvalues(renewed.secret:Wrap(1)) == true,
+    'and the rest of the secret system with them')
+print('ok - a new session installs the functions of the secret system again')
 
 -- A new session is a fresh client. The addon table and the saved table
 -- of an earlier session are gone until the game hands them over again,

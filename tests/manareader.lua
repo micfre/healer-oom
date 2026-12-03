@@ -1,0 +1,531 @@
+-- Mana reader: the module that answers yes-or-no questions about the
+-- player's mana without reading a secret number. The suite turns the
+-- knobs of the simulated world, the mana, the combat state, and the
+-- events of the game, and reads the answers of the reader the way the
+-- mana monitor, the status block, and the probe command read them:
+-- through the namespace. On the Forever client the mana comes back as a
+-- secret on which arithmetic raises, so a reader that touched a secret
+-- number fails the suite at once.
+
+local ADDON = dofile('tests/addon.lua')
+
+-- A healer in a party of five in the open world, logged in at time zero.
+-- The poll ticks at every half second from then.
+local function world(setup)
+    local game = ADDON(setup)
+    game.player.role = "HEALER"
+    game.group:SetParty(5)
+    game:Login()
+    return game
+end
+
+local function reader()
+    return HealerOOM.ManaReader
+end
+
+-- Strategy A is at work when both numbers pass the secret guard. The
+-- reader tests itself on PLAYER_LOGIN: the strategy is known right after
+-- the login, before the first poll. It reports which strategy is at
+-- work, that it is verified, and a state line. Both mana lines have an
+-- answer.
+local game = ADDON()
+game.mana.secret = false
+assert(reader().Status().strategy == nil, 'before the login, no strategy is at work')
+game:Login()
+local status = reader().Status()
+assert(status.strategy == "A", 'plain numbers must make strategy A the strategy at work, not ' .. tostring(status.strategy))
+assert(status.verified == true, 'strategy A is verified when the numbers were read')
+assert(status.state == "strategy A: the game shows the mana numbers",
+    'the state line of strategy A must say what it sees, not "' .. tostring(status.state) .. '"')
+assert(reader().HasAnswer("LOW_MANA") == true and reader().HasAnswer("OUT_OF_MANA") == true,
+    'under strategy A, both mana lines have an answer')
+assert(reader().HasAnswer("DEATH") == true, 'a line that is not a mana line needs no answer')
+print('ok - strategy A is at work when both numbers pass the secret guard, tested on PLAYER_LOGIN')
+
+-- Every predicate answers correctly at its boundary. The percent is the
+-- floor of 100 times the mana over the maximum mana. With a maximum of
+-- 100000, one percent is 1000 points of mana. Each row is one question:
+-- the percent asked, the mana, and the answer of "at or above".
+local BOUNDARIES = {
+    { 26, 24000, false }, { 26, 25000, false }, { 26, 25999, false },
+    { 26, 26000, true }, { 26, 27000, true },
+    { 5, 3000, false }, { 5, 4000, false }, { 5, 4999, false },
+    { 5, 5000, true }, { 5, 6000, true },
+    { 35, 34000, false }, { 35, 34999, false }, { 35, 35000, true }, { 35, 36000, true },
+    { 15, 14000, false }, { 15, 14999, false }, { 15, 15000, true }, { 15, 16000, true },
+    { 1, 0, false }, { 1, 999, false }, { 1, 1000, true }, { 1, 1001, true },
+    { 100, 99000, false }, { 100, 99999, false }, { 100, 100000, true },
+    { 0, 0, true },
+}
+game = world(function(w) w.mana.secret = false end)
+for _, row in ipairs(BOUNDARIES) do
+    game.mana.current = row[2]
+    local answer = reader().AtLeast(row[1])
+    assert(answer == row[3], 'at ' .. row[2] .. ' mana, "at or above ' .. row[1] .. ' percent" must answer '
+        .. tostring(row[3]) .. ', not ' .. tostring(answer))
+end
+-- "Above zero" is about the mana, not the percent: one point of mana is
+-- zero percent and still above zero.
+game.mana.current = 0
+assert(reader().AboveZero() == false, 'no mana at all is not above zero')
+game.mana.current = 1
+assert(reader().AboveZero() == true, 'one point of mana is above zero, at zero percent')
+game.mana.current = 100000
+assert(reader().AboveZero() == true, 'full mana is above zero')
+print('ok - every predicate of strategy A answers correctly at its boundary')
+
+-- The answers follow the mana. Nothing is kept from an earlier read.
+game.mana.current = 20000
+assert(reader().AtLeast(26) == false and reader().AtLeast(5) == true, 'at 20 percent, low but not out of mana')
+game.mana.current = 40000
+assert(reader().AtLeast(26) == true, 'at 40 percent, the mana is at or above 26 percent again')
+game.mana.current = 2000
+assert(reader().AtLeast(5) == false and reader().AtLeast(1) == true, 'at 2 percent, out of mana but above one percent')
+print('ok - the answers follow the mana')
+
+-- Strategy A needs both numbers plain. When either is hidden, absent, or
+-- not a number, strategy A is not at work, strategy C takes its place,
+-- and no predicate has an answer. The secret still sits in the world,
+-- so a reader that touched it would raise here.
+local HIDDEN = {
+    { "the mana is secret", function(w) w.mana.secret = true end },
+    { "the maximum is secret", function(w) w.mana.maxSecret = true end },
+    { "the maximum is zero", function(w) w.mana.max = 0 end },
+    { "the mana is not a number", function(w) w.mana.current = "many" end },
+    { "the maximum is not a number", function(w) w.mana.max = "much" end },
+    { "the game has no UnitPower", function(w) w:RemoveApi("UnitPower") end },
+    { "the game has no UnitPowerMax", function(w) w:RemoveApi("UnitPowerMax") end },
+}
+for _, case in ipairs(HIDDEN) do
+    local session = world(function(w)
+        w.mana.secret = false
+        case[2](w)
+    end)
+    local status = reader().Status()
+    assert(status.strategy == "C", 'strategy C must take over when ' .. case[1] .. ', not ' .. tostring(status.strategy))
+    assert(status.verified == false, 'nothing is verified when ' .. case[1])
+    assert(reader().AtLeast(26) == nil and reader().AtLeast(5) == nil and reader().AboveZero() == nil,
+        'no predicate may have an answer when ' .. case[1])
+    session:Advance(10)
+    assert(#session.chat.sent == 0, 'no line may go out when ' .. case[1])
+end
+print('ok - strategy A needs both numbers plain, and answers nothing otherwise')
+
+-- The guard itself may be absent. Without it nothing can be proven
+-- plain, so strategy A is out, even when the numbers are plain. Strategy
+-- C touches nothing the game may hide: the type and the text of the
+-- message, the name, the two globals, and the combat answer. So C is at
+-- work as usual, and a failed cast in combat still sends the line. No
+-- predicate has an answer.
+game = world(function(w)
+    w.mana.secret = false
+    w:RemoveApi("issecretvalue")
+    w.player.inCombat = true
+end)
+local status = reader().Status()
+assert(status.strategy == "C" and status.verified == false,
+    'without the secret guard, strategy C must be at work, not ' .. tostring(status.strategy))
+assert(reader().AtLeast(26) == nil and reader().AboveZero() == nil,
+    'without the secret guard, no predicate has an answer, even with plain numbers')
+game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
+game:Advance(0.5)
+assert(#game.chat.sent == 1 and game.chat.sent[1].text == "Healer is OOM." and game.chat.sent[1].at == 0.5,
+    'without the secret guard, a failed cast in combat must still send the line, at 0.5')
+-- The report names the guard as what keeps strategy A out. The detail
+-- is written when no strategy works, so the combat question goes too.
+game = world(function(w)
+    w:RemoveApi("issecretvalue")
+    w:RemoveApi("InCombatLockdown")
+end)
+status = reader().Status()
+assert(status.strategy == nil and status.detail ~= nil
+    and status.detail:find("A: the client has no secret guard", 1, true) ~= nil
+    and status.detail:find("C: the client has no combat question", 1, true) ~= nil,
+    'without the guard and the combat question, the detail must name both, not "' .. tostring(status.detail) .. '"')
+print('ok - without the secret guard, strategy A is out and strategy C works as usual')
+
+-- Strategy A never touches a secret number. The mana is secret by
+-- default, so the world of every login is the one that must stay quiet:
+-- the login, ten seconds of polls, and the questions of the monitor.
+game = world()
+assert(reader().AtLeast(26) == nil and reader().AtLeast(5) == nil and reader().AboveZero() == nil,
+    'with the mana secret, no predicate has an answer')
+game:Advance(10)
+assert(#game.chat.sent == 0 and #game.printed == 0, 'with the mana secret, nothing goes out and nothing is printed')
+
+-- The mana can turn secret while strategy A is at work, as on a realm
+-- that changes its rule. The guard stands before every arithmetic, so
+-- the predicates answer nothing from then on, and nothing raises.
+game = world(function(w) w.mana.secret = false end)
+assert(reader().AtLeast(26) == true, 'at 50 percent of plain mana, the predicate answers')
+game.mana.secret = true
+assert(reader().AtLeast(26) == nil and reader().AboveZero() == nil, 'a secret mana answers nothing, even under strategy A')
+game.mana.secret, game.mana.maxSecret = false, true
+assert(reader().AtLeast(26) == nil and reader().AboveZero() == nil, 'a secret maximum answers nothing, even under strategy A')
+game:Advance(10)
+assert(#game.chat.sent == 0, 'nothing goes out while the numbers are hidden')
+print('ok - strategy A never touches a secret number: a hidden value answers nothing and raises nothing')
+
+-- The mana APIs are reached through a type check and a protected call.
+-- A function that raises costs the answer and nothing else.
+game = world(function(w) w.mana.secret = false end)
+UnitPower = function() error("UnitPower is not ready") end
+assert(reader().AtLeast(26) == nil, 'a raising UnitPower answers nothing')
+assert(reader().AtLeast(26) == nil, 'and asks again without harm')
+print('ok - a game function that raises costs the answer and nothing else')
+
+-- Strategy C, the failed cast. The game fires UI_ERROR_MESSAGE when a
+-- cast fails, with the type of the error and its text. Under strategy C
+-- the reader hears the out-of-mana error, and only that one, and hands
+-- the monitor one answer per heard cast: TakeFailedCast() answers true
+-- once, and false until the next heard cast.
+--
+-- Strategy C is used only when strategy A is unavailable. With plain
+-- numbers at work, a failed cast changes nothing.
+local game = world(function(w)
+    w.mana.secret = false
+    w.player.inCombat = true
+end)
+game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
+assert(reader().TakeFailedCast() == false, 'under strategy A, a failed cast is not an answer')
+assert(reader().Status().strategy == "A", 'under strategy A, a failed cast changes nothing')
+print('ok - strategy C is used only when strategy A is unavailable')
+
+-- Strategy C is used only in combat. The reader asks the game whether
+-- the player is in combat at the moment of the message. Out of combat,
+-- the same message is not an answer.
+game = world()
+assert(reader().Status().strategy == "C", 'with the mana secret, strategy C is at work')
+assert(game:Listens("UI_ERROR_MESSAGE"), 'the reader must listen for UI_ERROR_MESSAGE')
+game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
+assert(reader().TakeFailedCast() == false, 'out of combat, a failed cast is not an answer')
+game.player.inCombat = true
+game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
+assert(reader().TakeFailedCast() == true, 'in combat, a failed cast for mana is an answer')
+assert(reader().TakeFailedCast() == false, 'and one cast is one answer')
+game:Advance(60)
+game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
+assert(reader().TakeFailedCast() == true, 'a cast sixty seconds later is another answer')
+print('ok - strategy C is used only in combat, read at the moment of the message')
+
+-- Strategy C answers at most once in 60 seconds. A failed cast that
+-- comes sooner is not an answer, even when the last one was taken.
+game = world()
+game.player.inCombat = true
+game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
+assert(reader().TakeFailedCast() == true, 'the first failed cast is an answer')
+game:Advance(59.5)
+game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
+assert(reader().TakeFailedCast() == false, 'a failed cast 59.5 seconds later is not an answer')
+game:Advance(0.5)
+game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
+assert(reader().TakeFailedCast() == true, 'a failed cast 60 seconds later is an answer again')
+-- A failed cast that is not taken does not extend the gap.
+game:Advance(10)
+game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
+assert(reader().TakeFailedCast() == false, 'ten seconds after an answer, a cast is not an answer')
+game:Advance(50)
+game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
+assert(reader().TakeFailedCast() == true, 'sixty seconds after the last answer, a cast is an answer')
+print('ok - strategy C answers at most once in 60 seconds')
+
+-- The error is recognised by name. GetGameMessageInfo maps the type of
+-- the message to the name of its global string, ERR_OUT_OF_MANA. The
+-- name alone is enough: the number of the type is not the global number
+-- and the text may say anything.
+game = world()
+game.player.inCombat = true
+game.messages.errors[77] = { name = "ERR_OUT_OF_MANA", text = "Not enough mana" }
+game:Fire("UI_ERROR_MESSAGE", 77, "Not enough mana")
+assert(reader().TakeFailedCast() == true, 'the name of the error type must be the first way to know it')
+game:Advance(60)
+game:Fire("UI_ERROR_MESSAGE", 77, "whatever the client says")
+assert(reader().TakeFailedCast() == true, 'the name alone must be enough: neither the number nor the text matches')
+print('ok - strategy C knows the error by the name GetGameMessageInfo gives its type')
+
+-- A failed cast for another reason is not an answer. The name decides,
+-- whatever the text says.
+game = world()
+game.player.inCombat = true
+game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_RANGE, ERR_OUT_OF_MANA)
+assert(reader().TakeFailedCast() == false, 'an out-of-range error is not an answer, even with the mana text')
+-- And an error that none of the three ways knows is not an answer.
+game:Fire("UI_ERROR_MESSAGE", 1000, ERR_OUT_OF_RANGE)
+assert(reader().TakeFailedCast() == false, 'a type without a name, a text that is not the one, and a number that is not the one is no answer')
+print('ok - strategy C answers only to the out-of-mana error')
+
+-- The global text is the fallback when GetGameMessageInfo cannot answer:
+-- a build without the function, a function that raises, or a type it
+-- knows nothing about.
+for _, case in ipairs({
+    { "a build without GetGameMessageInfo", function(w) w:RemoveApi("GetGameMessageInfo") end },
+    { "a GetGameMessageInfo that raises", function() GetGameMessageInfo = function() error("not ready") end end },
+    { "a type GetGameMessageInfo does not know", function(w) w.messages.errors[15] = nil end },
+}) do
+    local session = world(case[2])
+    session.player.inCombat = true
+    session:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
+    assert(reader().TakeFailedCast() == true, 'the global text must be the fallback when ' .. case[1])
+    assert(session:Listens("UI_ERROR_MESSAGE"), 'the reader must keep listening when ' .. case[1])
+end
+print('ok - the global text ERR_OUT_OF_MANA is the fallback for the name')
+
+-- The global number is the last fallback, when neither the name nor the
+-- text can answer. The reader reads the global and holds no number of
+-- its own, so a patch that moves the type moves the answer with it.
+game = world(function(w)
+    w:RemoveApi("GetGameMessageInfo")
+    w:RemoveApi("ERR_OUT_OF_MANA")
+end)
+game.player.inCombat = true
+game:Fire("UI_ERROR_MESSAGE", 15, "Not enough mana")
+assert(reader().TakeFailedCast() == true, 'the global number must be the last fallback')
+game:Advance(60)
+LE_GAME_ERR_OUT_OF_MANA = 77
+game:Fire("UI_ERROR_MESSAGE", 15, "Not enough mana")
+assert(reader().TakeFailedCast() == false, 'the old number must stop working when the global moves')
+game:Fire("UI_ERROR_MESSAGE", 77, "Not enough mana")
+assert(reader().TakeFailedCast() == true, 'and the new number must work')
+print('ok - the global number LE_GAME_ERR_OUT_OF_MANA is the last fallback')
+
+-- A payload of the wrong type raises nothing. It is no answer when no
+-- way can read it, and the name needs only the type.
+game = world()
+game.player.inCombat = true
+game:Fire("UI_ERROR_MESSAGE", "fifteen", 42)
+assert(reader().TakeFailedCast() == false, 'a type that is not a number and a text that is not a string are no answer')
+game:Fire("UI_ERROR_MESSAGE")
+assert(reader().TakeFailedCast() == false, 'a message without a payload is no answer')
+game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, 42)
+assert(reader().TakeFailedCast() == true, 'the name needs only the type, so a text of the wrong type costs nothing')
+print('ok - strategy C raises nothing on a payload of the wrong type')
+
+-- What strategy C reports. It answers the out-of-mana question and
+-- nothing else: no predicate has an answer under it, the low mana line
+-- has none either, and the zero-mana rule cannot be checked. The state
+-- line says both. Strategy C is verified only by a failed cast: the
+-- path is wired, but nothing proves it until the game says the word.
+game = world()
+local status = reader().Status()
+assert(status.strategy == "C" and status.verified == false, 'strategy C is at work, and not verified before a failed cast')
+assert(status.state == "strategy C: failed casts only; the zero-mana rule does not apply",
+    'the state line of strategy C must say what it sees, not "' .. tostring(status.state) .. '"')
+assert(reader().HasAnswer("OUT_OF_MANA") == true, 'strategy C answers the out-of-mana line')
+local has, reason = reader().HasAnswer("LOW_MANA")
+assert(has == false and reason == "strategy C sees failed casts only: the low mana line has no answer",
+    'strategy C does not answer the low mana line, and the reason must say so, not "' .. tostring(reason) .. '"')
+assert(reader().AtLeast(26) == nil and reader().AtLeast(5) == nil and reader().AboveZero() == nil,
+    'under strategy C, no predicate has an answer')
+game.player.inCombat = true
+game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
+assert(reader().Status().verified == true, 'a heard failed cast verifies strategy C')
+print('ok - strategy C answers the out-of-mana line only, and its state line says so')
+
+-- Strategy C needs the combat question and one way to know the error. A
+-- build without InCombatLockdown has no strategy C, and with the mana
+-- secret no strategy at all: the reader reports no answer, with the
+-- reason of each strategy it passed over.
+local WITHOUT = {
+    { "no InCombatLockdown", function(w) w:RemoveApi("InCombatLockdown") end },
+    { "no way to know the error", function(w)
+        w:RemoveApi("GetGameMessageInfo")
+        w:RemoveApi("ERR_OUT_OF_MANA")
+        w:RemoveApi("LE_GAME_ERR_OUT_OF_MANA")
+    end },
+}
+for _, case in ipairs(WITHOUT) do
+    local session = world(case[2])
+    local status = reader().Status()
+    assert(status.strategy == nil and status.verified == false,
+        'with the mana secret and ' .. case[1] .. ', no strategy is at work')
+    assert(status.state == "no strategy works: the mana cannot be read",
+        'the state line must say that the mana cannot be read when ' .. case[1])
+    assert(status.detail ~= nil and status.detail:find("A: the mana is hidden", 1, true) ~= nil,
+        'the detail must say why strategy A is out when ' .. case[1] .. ', not "' .. tostring(status.detail) .. '"')
+    assert(status.detail ~= nil and status.detail:find("C: ", 1, true) ~= nil,
+        'the detail must say why strategy C is out when ' .. case[1] .. ', not "' .. tostring(status.detail) .. '"')
+    local has, why = reader().HasAnswer("OUT_OF_MANA")
+    assert(has == false and why == "the mana cannot be read: no strategy works",
+        'the out-of-mana line must have no answer when ' .. case[1])
+    has, why = reader().HasAnswer("LOW_MANA")
+    assert(has == false and why == "the mana cannot be read: no strategy works",
+        'and the low mana line must have no answer when ' .. case[1])
+    session.player.inCombat = true
+    session:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
+    assert(reader().TakeFailedCast() == false, 'a failed cast is no answer when ' .. case[1])
+end
+print('ok - with no strategy available the reader reports no answer, and says why')
+
+-- The detail of the report names the fact a bug report needs. A client
+-- without the function is not a client that hides the mana. The detail
+-- is written when no strategy works, so the combat question goes too.
+game = world(function(w)
+    w.mana.secret = false
+    w:RemoveApi("UnitPower")
+    w:RemoveApi("InCombatLockdown")
+end)
+local detail = reader().Status().detail
+assert(detail ~= nil and detail:find("A: the client has no UnitPower", 1, true) ~= nil,
+    'without UnitPower, the detail must say so, not "' .. tostring(detail) .. '"')
+game = world(function(w)
+    w.mana.secret = false
+    w.mana.max = 0
+    w:RemoveApi("InCombatLockdown")
+end)
+detail = reader().Status().detail
+assert(detail ~= nil and detail:find("A: the maximum mana is not above zero", 1, true) ~= nil,
+    'with a maximum of zero, the detail must say so, not "' .. tostring(detail) .. '"')
+print('ok - the detail of the report names what keeps each strategy from working')
+
+-- The combat question is read through a type check and a protected call.
+-- A function that raises costs the answer and nothing else.
+game = world()
+game.player.inCombat = true
+InCombatLockdown = function() error("not ready") end
+game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
+assert(reader().TakeFailedCast() == false, 'a raising InCombatLockdown answers nothing')
+
+-- The reader tests itself again when the player leaves combat, as a
+-- patch or a realm rule can change what the game hides. It tests on
+-- PLAYER_REGEN_ENABLED and on no other moment: not on a poll, and not
+-- when combat starts.
+game = world()
+assert(reader().Status().strategy == "C", 'with the mana secret at the login, strategy C is at work')
+assert(game:Listens("PLAYER_REGEN_ENABLED"), 'the reader must listen for PLAYER_REGEN_ENABLED')
+game.mana.secret = false
+game:Advance(10)
+assert(reader().Status().strategy == "C", 'a poll must not test the strategies again')
+game.player.inCombat = true
+game:Fire("PLAYER_REGEN_DISABLED")
+assert(reader().Status().strategy == "C", 'the start of combat must not test the strategies again')
+game.player.inCombat = false
+game:Fire("PLAYER_REGEN_ENABLED")
+assert(reader().Status().strategy == "A", 'leaving combat must test the strategies again, and find strategy A')
+assert(reader().AtLeast(26) == true, 'and the predicates answer again')
+print('ok - the reader tests itself again when the player leaves combat')
+
+-- The other way round: strategy A at work, the mana turns secret, and
+-- the test after combat moves to strategy C. Until then the guard holds:
+-- the predicates answer nothing and nothing raises.
+game = world(function(w) w.mana.secret = false end)
+game.mana.secret = true
+game:Advance(10)
+assert(reader().Status().strategy == "A" and reader().AtLeast(26) == nil,
+    'until the next test, strategy A stays at work and answers nothing')
+game.player.inCombat = true
+game:Fire("PLAYER_REGEN_DISABLED")
+game.player.inCombat = false
+game:Fire("PLAYER_REGEN_ENABLED")
+assert(reader().Status().strategy == "C", 'the test after combat must find strategy C')
+assert(game.printed and #game.printed == 0 and #game.chat.sent == 0, 'and nothing went out or was printed on the way')
+print('ok - after combat the reader moves from strategy A to strategy C when the mana turns secret')
+
+-- The event may be absent on a build. The addon loads, strategy A keeps
+-- working, and the test after combat simply does not come.
+game = world(function(w)
+    w.mana.secret = false
+    w:RemoveEvent("PLAYER_REGEN_ENABLED")
+end)
+assert(game:Listens("PLAYER_REGEN_ENABLED") == false, 'the client refuses an event that its build lacks')
+assert(reader().Status().strategy == "A" and reader().AtLeast(26) == true, 'without the event, strategy A works as before')
+game.mana.secret = true
+game.player.inCombat = true
+game:Fire("PLAYER_REGEN_DISABLED")
+game.player.inCombat = false
+game:Fire("PLAYER_REGEN_ENABLED")
+assert(reader().Status().strategy == "A" and reader().AtLeast(26) == nil, 'without the event, no test comes, and the guard still holds')
+print('ok - a build without PLAYER_REGEN_ENABLED loads, and the reader keeps its strategy')
+
+-- With no strategy available the reader reports no answer, and the
+-- death line still goes out: the addon is never dead. A failed cast is
+-- no answer, and nothing raises.
+game = world(function(w) w:RemoveApi("InCombatLockdown") end)
+assert(reader().Status().strategy == nil, 'with the mana secret and no combat question, no strategy is at work')
+game.player.inCombat = true
+game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
+game.player.dead = true
+game:Fire("PLAYER_DEAD")
+game:Advance(0.5)
+local sent = game.chat.sent
+assert(#sent == 1 and sent[1].text == "Healer has died." and sent[1].at == 0.5,
+    'with no strategy, the group must still hear of the death, at 0.5')
+assert(reader().TakeFailedCast() == false, 'and a failed cast is still no answer')
+game:Advance(10)
+assert(#game.chat.sent == 1 and #game.printed == 0, 'and nothing else goes out')
+print('ok - with no strategy available the reader reports no answer, and the death line still goes out')
+
+-- The exact percent. It is a binary search over the "at or above"
+-- predicate, and it costs reads, so it runs only while the options page
+-- is shown. The page turns a switch on and off. While the switch is off,
+-- nothing is searched: a poll asks only what the monitor asks, which is
+-- the two thresholds while no episode is active. One search over 0 to
+-- 100 takes at most seven questions; 50 is the first question of the
+-- search, so at 50 percent it takes six. That is one search per poll,
+-- two a second, under the four the specification allows.
+local game = world(function(w) w.mana.secret = false end)
+local function reads(during)
+    local before = game.mana.reads
+    game:Advance(during)
+    return game.mana.reads - before
+end
+assert(reader().ExactPercent() == nil, 'while the page is hidden, there is no exact percent')
+assert(reads(5) == 20, 'with the page hidden, ten polls must ask the two thresholds each, 20 reads, and run no search')
+reader().SetPageShown(true)
+assert(reader().ExactPercent() == nil, 'the switch alone computes nothing: the next poll searches')
+assert(reads(0.5) == 8, 'a poll with the page shown at 50 percent asks the two thresholds and one search of six: 8 reads')
+assert(reader().ExactPercent() == 50, 'at 50000 of 100000 mana, the exact percent is 50')
+assert(reads(5) == 80, 'and one search runs per poll, never more: ten polls ask 80 reads')
+
+-- The exact percent is the floor of 100 times the mana over the maximum
+-- mana. Each row is a mana with that floor, written out. The search
+-- finds it on the poll after the mana changed.
+local PERCENTS = {
+    { 12345, 12 }, { 99999, 99 }, { 100000, 100 }, { 1, 0 }, { 0, 0 },
+    { 25999, 25 }, { 26000, 26 }, { 5000, 5 }, { 4999, 4 }, { 999, 0 }, { 1000, 1 },
+    { 33000, 33 }, { 50000, 50 },
+}
+for _, row in ipairs(PERCENTS) do
+    game.mana.current = row[1]
+    reads(0.5)
+    local found = reader().ExactPercent()
+    assert(found == row[2], 'at ' .. row[1] .. ' of 100000 mana, the exact percent must be ' .. row[2] .. ', not ' .. tostring(found))
+end
+-- The count of a search is a fact of the reader. The monitor asks its
+-- own predicates, and one more on a poll where an episode starts or
+-- ends. So the count is taken on a settled poll, where the monitor asks
+-- two: at 33 percent the search needs its seventh question, and at 50
+-- percent it needs six.
+game.mana.current = 33000
+reads(1)
+assert(reads(0.5) == 9, 'at 33000 mana, a settled poll asks the two predicates of the monitor and one search of seven: 9 reads')
+game.mana.current = 50000
+reads(1)
+assert(reads(0.5) == 8, 'at 50000 mana, a settled poll asks the two predicates of the monitor and one search of six: 8 reads')
+-- The same over a spread of mana values, by the rule of the
+-- specification itself.
+for current = 0, 100000, 7919 do
+    game.mana.current = current
+    game:Advance(0.5)
+    assert(reader().ExactPercent() == math.floor(100 * current / 100000),
+        'at ' .. current .. ' mana, the exact percent must be the floor of 100 times the mana over the maximum')
+end
+
+-- The switch off ends the search at once: no percent, and no read
+-- beyond the two thresholds per poll.
+reader().SetPageShown(false)
+assert(reader().ExactPercent() == nil, 'with the switch off, there is no exact percent')
+assert(reads(5) == 20, 'with the switch off, ten polls must ask the two thresholds each again, 20 reads')
+print('ok - the exact percent is a binary search that runs only while the page-shown switch is on')
+
+-- Under strategy C no predicate has an answer, so there is no exact
+-- percent, and the switch changes nothing. The self-test at the login
+-- probed strategy A once through the guard and found the mana hidden;
+-- from then on no poll reads the mana, with the page shown or not.
+game = world()
+game.player.inCombat = true
+local probing = game.mana.reads
+reader().SetPageShown(true)
+game:Advance(5)
+assert(reader().ExactPercent() == nil, 'under strategy C, there is no exact percent')
+assert(game.mana.reads == probing, 'under strategy C, no poll may read the mana, with the page shown or not')
+print('ok - under strategy C there is no exact percent, and no poll reads the mana')

@@ -4,12 +4,14 @@
 --
 -- The request interface. A monitor raises a line with one call:
 --
---   ns.Announcer.Request(kind, text, stillTrue)
+--   ns.Announcer.Request(kind, text, stillTrue, onSent)
 --
 --   kind       the announcement, a key of ns.ANNOUNCEMENTS
 --   text       the line, as the group will read it
 --   stillTrue  a function that answers whether the line is still true;
 --              nil means that it stays true
+--   onSent     a function to call when the line went out; nil means
+--              that nobody waits for the news
 --
 -- The Announcer holds one waiting request per announcement kind. A
 -- request for a kind that already waits replaces it. The death line is
@@ -24,13 +26,25 @@
 --      out of mana, then resurrecting, then low mana,
 --   4. passes it through Context, and drops it with the reason of the
 --      first gate that fails,
---   5. sends it when at least three seconds passed since the last line,
+--   5. drops a mana line that went out less than thirty seconds ago,
+--      with the reason,
+--   6. sends it when at least three seconds passed since the last line,
 --      and otherwise leaves it waiting for the next tick.
 -- A line that is dropped is never queued again. The reason of the last
 -- dropped line is kept for the status block and the status command.
 --
--- The send. Announcer.Send(text) is the one function that reaches the
--- chat-send API. It answers true when the line went out, or false and a
+-- The two gaps. Any two lines are three seconds apart. The same mana
+-- line goes out at most once in thirty seconds, so that a bouncing mana
+-- bar does not spam. A monitor whose episode is still active raises its
+-- line again on the next poll, and the Announcer drops it again with the
+-- reason, until the gap is over. The death line and the resurrecting
+-- line have their once-per-event rules in their monitors, and the gap
+-- does not hold them.
+--
+-- The send. Announcer.Send(text, kind) is the one function that reaches
+-- the chat-send API. The kind is optional: a send that names the kind of
+-- its line starts the thirty-second gap of that line, as a manual
+-- announce must. It answers true when the line went out, or false and a
 -- reason when it did not: the channel is not available, this client has
 -- no chat send, or the game refused the send. The automatic path calls
 -- it after the gates passed. The manual announce and the test command
@@ -51,10 +65,13 @@ ns.Announcer = Announcer
 -- The rules of the queue, in seconds.
 local SPACING = 3.0
 local WAIT_LIMIT = 3.0
+local REPEAT_GAP = 30.0
 
--- The waiting requests, by kind, and what the Announcer remembers.
+-- The waiting requests, by kind, and what the Announcer remembers: the
+-- time of the last line, and the time of the last line of each kind.
 local waiting = {}
 local lastSentAt = nil
+local lastSentOf = {}
 local lastDrop = nil
 
 local function drop(request, reason)
@@ -65,10 +82,10 @@ end
 -- Takes a request. A request without a kind the addon knows, or without
 -- text, is not taken. The death line clears every other waiting line
 -- with the reason: while the player is dead, no other line goes out.
-function Announcer.Request(kind, text, stillTrue)
+function Announcer.Request(kind, text, stillTrue, onSent)
     if ns.ANNOUNCEMENTS[kind] == nil then return false end
     if type(text) ~= "string" or text == "" then return false end
-    waiting[kind] = { kind = kind, text = text, stillTrue = stillTrue, at = GetTime() }
+    waiting[kind] = { kind = kind, text = text, stillTrue = stillTrue, onSent = onSent, at = GetTime() }
     if kind == "DEATH" then
         for _, other in pairs(waiting) do
             if other.kind ~= "DEATH" then drop(other, "you are dead") end
@@ -97,8 +114,9 @@ events:SetScript("OnEvent", function(_, event, addOnName)
 end)
 
 -- Sends one line to the channel of the settings. The chat type is always
--- passed, because the client defaults it to Say. Say is never used.
-function Announcer.Send(text)
+-- passed, because the client defaults it to Say. Say is never used. A
+-- kind, when given, starts the repeat gap of that line.
+function Announcer.Send(text, kind)
     local available, reason = Context.ChannelAvailable()
     if not available then return false, reason end
     local channel = ns.GetSetting("channel")
@@ -115,7 +133,16 @@ function Announcer.Send(text)
     local ok = pcall(sendChat, text, chatType, nil, target)
     if not ok or refused then return false, "the game refused the send" end
     lastSentAt = GetTime()
+    if kind ~= nil then lastSentOf[kind] = lastSentAt end
     return true
+end
+
+-- Whether the line of a request went out less than thirty seconds ago.
+-- The gap holds the mana lines only.
+local function inRepeatGap(request, now)
+    if not ns.ANNOUNCEMENTS[request.kind].mana then return false end
+    local last = lastSentOf[request.kind]
+    return last ~= nil and now - last < REPEAT_GAP
 end
 
 -- The waiting request with the highest priority, or nil when nothing
@@ -145,11 +172,14 @@ local function tick(now)
         local answer = Context.Evaluate(request.kind)
         if not answer.allowed then
             drop(request, answer.reason)
+        elseif inRepeatGap(request, now) then
+            drop(request, "repeat gap: this line went out less than 30 seconds ago")
         else
             if lastSentAt and now - lastSentAt < SPACING then return end
-            local sent, reason = Announcer.Send(request.text)
+            local sent, reason = Announcer.Send(request.text, request.kind)
             if sent then
                 waiting[request.kind] = nil
+                if request.onSent then request.onSent() end
             else
                 drop(request, reason)
             end

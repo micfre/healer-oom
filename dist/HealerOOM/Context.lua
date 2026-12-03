@@ -251,16 +251,18 @@ local function gateChannel()
     return true
 end
 
--- Gate 9. For mana lines, the mana reader has an answer. The reader comes
--- with a later ticket, and until then this gate is not evaluated: it
--- answers nil, which blocks nothing, and the reason says why. A line
--- that is not a mana line does not need the reader, and passes. No
--- module raises a mana line before the reader exists.
+-- Gate 9. For mana lines, the mana reader has an answer for the line: a
+-- strategy is at work, and it answers the question of that line. The
+-- reader comes as a module after Context in the manifest, so Context
+-- asks for it when a line is evaluated, long after every file loaded.
+-- A line that is not a mana line does not need the reader.
 local function gateManaReader(announcement)
-    if announcement.mana then
-        return nil, "not evaluated yet: the mana reader is not built"
-    end
-    return true
+    if not announcement.mana then return true end
+    local reader = ns.ManaReader
+    if reader == nil then return false, "the mana reader is not loaded" end
+    local hasAnswer, reason = reader.HasAnswer(announcement.kind)
+    if hasAnswer then return true end
+    return false, reason
 end
 
 -- The gates in the order of the specification. Each takes the
@@ -285,8 +287,8 @@ local GATES = {
 --   firstFailing the number of the first gate that fails, or nil
 --   reason       the reason of that gate, or nil
 --   gates        every gate in order: { n, name, ok, reason }; ok is true
---                when the gate passes, false when it fails, and nil when
---                it is not evaluated, with the reason in the last two cases
+--                when the gate passes and false when it fails, with the
+--                reason in the last case
 --   role, groupSize, instanceType, channel   the facts the status block shows
 function Context.Evaluate(kind)
     local announcement = ns.ANNOUNCEMENTS[kind]
@@ -310,7 +312,8 @@ function Context.Evaluate(kind)
     for index, gate in ipairs(GATES) do
         local ok, reason = gate.check(announcement, facts)
         result.gates[index] = { n = index, name = gate.name, ok = ok, reason = reason }
-        if ok == false and result.firstFailing == nil then
+        -- A gate answers true or false. Anything else is no pass.
+        if ok ~= true and result.firstFailing == nil then
             result.firstFailing = index
             result.reason = reason
         end

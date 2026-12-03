@@ -17,6 +17,20 @@ Core.lua
 # so it loads before every module that raises a line.
 Context.lua
 
+# The ManaReader answers yes-or-no questions about the player's mana
+# without reading a secret number. It is the only file that asks the
+# game for the mana. It needs nothing from Context, and Context asks it
+# for gate 9 when a line is evaluated, long after every file loaded. It
+# loads before the ManaMonitor, which asks it on every poll.
+ManaReader.lua
+
+# The ManaMonitor turns the predicates of the ManaReader into episodes
+# and raises the low-mana and the out-of-mana requests. It asks the
+# reader on every poll and the Announcer when an episode starts, long
+# after every file loaded, so its place is free; the specification lists
+# it after the reader.
+ManaMonitor.lua
+
 # The DeathMonitor raises the death request on PLAYER_DEAD and re-arms
 # when the player is alive again. It raises through the Announcer when an
 # event comes, long after every file loaded, so their order is free; the

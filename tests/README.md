@@ -13,7 +13,7 @@ docker run --rm -v "$PWD:/w" -w /w nickblah/lua:5.1 lua tests/runtime.lua
 Every suite and luacheck in one command:
 
 ```sh
-set -e; for suite in runtime simulation context announcer death manifest; do docker run --rm -v "$PWD:/w" -w /w nickblah/lua:5.1 lua "tests/$suite.lua"; done
+set -e; for suite in runtime simulation context manareader manamonitor announcer death manifest; do docker run --rm -v "$PWD:/w" -w /w nickblah/lua:5.1 lua "tests/$suite.lua"; done
 docker run --rm -v "$PWD:/w" -w /w pipelinecomponents/luacheck luacheck dist/HealerOOM
 ```
 
@@ -28,9 +28,11 @@ Luacheck does **not** enforce the Lua 5.1 syntax. It accepts `//`, bitwise opera
 | Suite | What it covers |
 | --- | --- |
 | `runtime.lua` | The entry point: the addon table, the defaults after a fresh login, the fallback to the default for a wrong saved value, the setters, the account-wide table, the quiet load, and the poll timer. |
-| `simulation.lua` | The headless game simulation itself: secrets, the clock, frames, the event furnace, the chat recorder, the group, the instance, the absent APIs, slash commands, and add-on metadata. A failure here is a failure of the simulation, not of the addon. |
-| `context.lua` | The gates: every gate in the order of the specification, the first failing gate, the three group types as exact matches, the role as the only healer test, the battleground and arena rules, the only-in-instance option, the channel, the lockdown, and the alive gate. |
-| `announcer.lua` | The queue and the send: the routing to Party, Raid, and a custom channel, the three-second spacing, the drop of a line that is too old or no longer true, the drop with a reason on an unavailable channel, under lockdown, with the restriction state above zero, and on a refused send, the priority, and that Say is never used. |
+| `simulation.lua` | The headless game simulation itself: secrets, the clock, frames, the event furnace, the chat recorder, the group, the instance, the game messages, the absent APIs, slash commands, add-on metadata, and the count of the reads of the mana. A failure here is a failure of the simulation, not of the addon. |
+| `context.lua` | The gates: every gate in the order of the specification, the first failing gate, the three group types as exact matches, the role as the only healer test, the battleground and arena rules, the only-in-instance option, the channel, the lockdown, the alive gate, and gate 9 with and without an answer from the mana reader. |
+| `manareader.lua` | The mana reader: strategy A when the numbers pass the guard, every predicate at its boundary, strategy C by name, by text, and by number, only in combat, once in 60 seconds, the re-test after combat, the state line and the answer for gate 9, the exact percent while the page-shown switch is on, and that no path touches a secret number. |
+| `manamonitor.lua` | The mana lines: low mana at or below the threshold and above zero, out of mana below its threshold and above zero, nothing at exactly zero, the double crossing, the re-arm at the threshold plus ten, the same line at most once in 30 seconds, three seconds between any two lines, the drop of a waiting line, combat, gate 9, how many predicates a poll asks, and the line from a failed cast under strategy C. |
+| `announcer.lua` | The queue and the send: the routing to Party, Raid, and a custom channel, the three-second spacing, the drop of a line that is too old or no longer true, the drop with a reason on an unavailable channel, under lockdown, with the restriction state above zero, and on a refused send, the priority, the call-back on send, the repeat gap of a mana line, and that Say is never used. |
 | `death.lua` | The death line: once per death, again after the player is alive, the suppression and the clearing of the other lines while dead, and no line when any gate fails. |
 | `manifest.lua` | The shipped folder: every directive of the specification, the one saved variable, no icon, no dependency, the file order, no stray file, and that only the Announcer mentions the chat-send API. |
 
@@ -102,7 +104,7 @@ game:Fire("UNIT_SPELLCAST_START", "player", "cast-1", 2006)
 
 `game:Fire(event, ...)` delivers the event to every frame that registered for it, in creation order, with the frame, the event, and the payload. A unit event reaches a frame that used `RegisterUnitEvent` only for the units it named. An error in a handler reaches the suite.
 
-The addon is loaded in every session, and it listens for the events of the specification: `ADDON_LOADED`, `PLAYER_LOGIN`, `PLAYER_DEAD`, `PLAYER_ALIVE`, `PLAYER_UNGHOST`, `ROLE_CHANGED_INFORM`, `GROUP_ROSTER_UPDATE`, and more with later tickets. So `game:Listens` answers for the addon too, and a scenario about the furnace alone uses event names of its own, as `simulation.lua` does.
+The addon is loaded in every session, and it listens for the events of the specification: `ADDON_LOADED`, `PLAYER_LOGIN`, `PLAYER_DEAD`, `PLAYER_ALIVE`, `PLAYER_UNGHOST`, `PLAYER_REGEN_ENABLED`, `UI_ERROR_MESSAGE`, `ROLE_CHANGED_INFORM`, `GROUP_ROSTER_UPDATE`, and more with later tickets. So `game:Listens` answers for the addon too, and a scenario about the furnace alone uses event names of its own, as `simulation.lua` does.
 
 | Call | Answer |
 | --- | --- |
@@ -122,6 +124,8 @@ game:Advance(3.5)
 The session starts at `GetTime() == 0`. `game:Advance(seconds)` runs every timer and ticker that falls due, in order, and sets the clock to each due moment before the callback runs. `C_Timer.NewTicker(interval, callback, iterations)`, `C_Timer.NewTimer(duration, callback)`, and `C_Timer.After(duration, callback)` exist. The callback of a ticker and of a timer receives its handle, with `Cancel()`, `IsCancelled()`, and `Invoke()`. The clock also drives `time()`.
 
 The addon has one ticker of its own. It polls every 0.5 seconds from `PLAYER_LOGIN`, and the Announcer sends on a poll, never between two: a request raised at any moment goes out on the next poll, when the gates pass and three seconds passed since the last line. So a scenario advances the clock by at least half a second before it reads the recorder, and it writes the time it expects as a literal. When the login happens at time zero, the polls fall on the half seconds: 0.5, 1.0, 1.5, and so on.
+
+The modules receive a poll in the order in which their files load: Context, the ManaReader, the ManaMonitor, and the Announcer. So in one poll the monitor raises its line before the Announcer looks at the queue.
 
 ### Read what the addon sent and printed
 
@@ -163,8 +167,11 @@ Each knob is a field of `game`. Set it, then fire the event or advance the clock
 | `secret` | `true` | The mana comes out as a secret. `false` gives a plain number, as on a realm that shows it: strategy A. |
 | `maxSecret` | `false` | The maximum comes out as a secret. On Forever the maximum of the player is normally plain. |
 | `hasMana` | `true` | `UnitHasPowerType("player", 0)` |
+| `reads` | `0` | How often the addon asked for the player's mana, by `UnitPower("player", 0)`. Read it before and after a window of polls to prove how many predicates the addon asked for. |
 
 `UnitPowerPercent("player", 0)` answers the mana in percent, secret when the mana is secret. A curve as the fourth argument needs the curve fake of the curve-probe ticket.
+
+The mana reader tests itself on `PLAYER_LOGIN`, so a scenario that needs strategy A sets `secret` to `false` before the login, in the setup function of the session. A secret mana is the default, and under it strategy C is at work.
 
 **The player, the target, and other units** (`game.player`, `game.target`, `game.units.<token>`, in `tests/fake/unit.lua`)
 
@@ -215,6 +222,24 @@ The lockdown and the restriction state are answers, not enforcement. The addon m
 
 `Enum.AddOnRestrictionType.Chat` is `5`, and `Enum.AddOnRestrictionState` is `Inactive = 0`, `Activating = 1`, `Active = 2`. During `ADDON_RESTRICTION_STATE_CHANGED`, `C_RestrictedActions.IsAddOnRestrictionActive()` answers `false`, as the client documents: use the payload of the event.
 
+**The game messages** (`game.messages`, in `tests/fake/messages.lua`)
+
+When a cast fails, the client fires `UI_ERROR_MESSAGE` with the type of the error and its text. `GetGameMessageInfo` answers the name of the global string behind a type, and nothing for a type it does not know. The global strings and the `LE_GAME_ERR` numbers are globals of the session.
+
+| Knob | Meaning |
+| --- | --- |
+| `game.messages.errors` | The error types the client knows, by number: `{ name = "ERR_OUT_OF_MANA", text = "Not enough mana" }`. A suite adds or moves a type, as a patch does. |
+| `game.messages.calls` | How often `GetGameMessageInfo` was asked. |
+
+A suite fires the event as the client does:
+
+```lua
+game.player.inCombat = true
+game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
+```
+
+The numbers and the texts are facts of the client, not of the addon. The addon reads the globals and holds no number of its own. `game:RemoveApi("GetGameMessageInfo")`, `game:RemoveApi("ERR_OUT_OF_MANA")`, and `game:RemoveApi("LE_GAME_ERR_OUT_OF_MANA")` take the ways to know the error away, one by one.
+
 **An API that a build may lack**
 
 ```lua
@@ -257,10 +282,19 @@ The player sees a line in the chat, a printed line, or the page. A few answers o
 
 | Call | Answer |
 | --- | --- |
-| `HealerOOM.Context.Evaluate(kind)` | The answer of Context for one announcement kind, a key of `HealerOOM.ANNOUNCEMENTS`: `allowed`, `firstFailing`, `reason`, the list `gates` of `{ n, name, ok, reason }` in the order of the specification, and the facts `role`, `groupSize`, `instanceType`, and `channel`. A gate's `ok` is `true`, `false`, or `nil` when the gate is not evaluated. |
+| `HealerOOM.Context.Evaluate(kind)` | The answer of Context for one announcement kind, a key of `HealerOOM.ANNOUNCEMENTS`: `allowed`, `firstFailing`, `reason`, the list `gates` of `{ n, name, ok, reason }` in the order of the specification, and the facts `role`, `groupSize`, `instanceType`, and `channel`. A gate's `ok` is `true` or `false`, and it carries its reason when it is `false`. |
 | `HealerOOM.Context.ChannelAvailable()` | Whether the channel of the settings can be used, and the reason when it cannot. |
-| `HealerOOM.Announcer.Request(kind, text, stillTrue)` | Raises a line the way a monitor does: the kind, the line, and a function that answers whether the line is still true. It answers whether the request was taken. The monitors of later tickets call this; a suite calls it when it needs a waiting line of a kind whose monitor is not built yet. |
+| `HealerOOM.Announcer.Request(kind, text, stillTrue, onSent)` | Raises a line the way a monitor does: the kind, the line, a function that answers whether the line is still true, and a function to call when the line went out. The last two are optional. It answers whether the request was taken. A suite calls it when it needs a waiting line of a kind whose monitor does not raise one. |
+| `HealerOOM.Announcer.Send(text, kind)` | Sends one line the way the manual announce will. The kind is optional, and a send that names it starts the 30-second repeat gap of that line. |
 | `HealerOOM.Announcer.LastDrop()` | The last dropped line: `{ kind, text, reason, at }`, or `nil` when nothing was dropped. The status block and the status command read it. |
+| `HealerOOM.ManaReader.Status()` | What the reader found when it last tested itself: `{ strategy, verified, state, detail }`. The strategy is `"A"`, `"C"`, or `nil` when none works. The state line is one short sentence for the status block and the probe command. The detail says why each strategy is out when none works, and is `nil` otherwise. |
+| `HealerOOM.ManaReader.HasAnswer(kind)` | Gate 9 for one line: `true`, or `false` and the reason. |
+| `HealerOOM.ManaReader.AtLeast(percent)` | Is the mana at or above a whole percent? `true`, `false`, or `nil` when the reader has no answer. |
+| `HealerOOM.ManaReader.AboveZero()` | Is the mana above zero? `true`, `false`, or `nil`. |
+| `HealerOOM.ManaReader.TakeFailedCast()` | `true` once for each failed cast that strategy C heard, and `false` from every other call. |
+| `HealerOOM.ManaReader.SetPageShown(shown)` | Turns the switch of the exact percent. The options page calls it on show and on hide, and a suite calls it directly. |
+| `HealerOOM.ManaReader.ExactPercent()` | The exact percent of the last search while the switch is on, or `nil` while it is off or when the strategy cannot answer. One search runs per poll while the switch is on. |
+| `HealerOOM.ManaReader.SelfTest()` | Tests the strategies again and picks the first that is available. The reader does so at login and after combat; the probe command calls it. |
 | `HealerOOM.OnPoll(poller)` | Registers a function that receives every poll, with the time of the tick. The modules of the addon register theirs this way. |
 
 The answer of Context is the one place that knows a gate failed; the recorder only knows that no line came. So the context suite reads the answer, and the death suite reads the recorder.

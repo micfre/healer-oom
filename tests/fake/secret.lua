@@ -13,8 +13,11 @@
 -- The overrides of type, tostring, and the rest are installed once per
 -- process, not once per session: a second session must not capture the
 -- override of the first as its "original", or every call walks a chain
--- that doubles with each session. A secret stays a secret across the
--- sessions of one suite, which is what a suite expects.
+-- that doubles with each session. The functions of the secret system,
+-- issecretvalue and the rest, are globals of the client, and every
+-- session installs them again, so game:RemoveApi on one of them lasts
+-- one session. A secret stays a secret across the sessions of one
+-- suite, which is what a suite expects.
 --
 -- What plain Lua 5.1 cannot trap: `secret == plainValue` answers false,
 -- `#secret` answers 0, and a secret as a table key works. The client
@@ -135,31 +138,40 @@ return function(world)
             return result
         end
 
-        function issecretvalue(value)
-            return isSecret(value)
-        end
+        state.isSecret = isSecret
+    end
 
-        function canaccessvalue(value)
-            return not isSecret(value)
-        end
+    local isSecret = state.isSecret
 
-        -- The client keeps a flag on a table whose fields would all come
-        -- out as secrets. The simulation never sets that flag: a table
-        -- that holds a secret is still a plain table.
-        function issecrettable()
-            return false
-        end
+    -- The functions of the secret system are globals of the client, and
+    -- every session installs them again: a suite that takes one away in
+    -- one session, game:RemoveApi, gets it back in the next. The
+    -- overrides of type, tostring, and the rest above stay once per
+    -- process, because each one keeps the original it replaces.
+    function issecretvalue(value)
+        return isSecret(value)
+    end
 
-        function canaccesstable()
-            return true
-        end
+    function canaccessvalue(value)
+        return not isSecret(value)
+    end
 
-        function hasanysecretvalues(...)
-            for index = 1, select("#", ...) do
-                if isSecret((select(index, ...))) then return true end
-            end
-            return false
+    -- The client keeps a flag on a table whose fields would all come
+    -- out as secrets. The simulation never sets that flag: a table
+    -- that holds a secret is still a plain table.
+    function issecrettable()
+        return false
+    end
+
+    function canaccesstable()
+        return true
+    end
+
+    function hasanysecretvalues(...)
+        for index = 1, select("#", ...) do
+            if isSecret((select(index, ...))) then return true end
         end
+        return false
     end
 
     local tag, plain, luaType = state.tag, state.plain, state.lua.type
