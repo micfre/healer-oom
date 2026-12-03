@@ -322,16 +322,35 @@ assert(control(rowByLabel("Death"), "CheckButton"):GetChecked() == true, 'a miss
 print('ok - a fresh install shows the defaults on the check boxes, and a wrong saved value shows its default')
 
 -- The options window calls OnRefresh each time it shows the page. The
--- refresh puts the boxes on the saved table, so a switch changed
+-- refresh puts every control on the saved table, so a value changed
 -- elsewhere, as /oom off will change it, shows on the page.
 game = world()
 HealerOOM.SetSetting("enabled", false)
 HealerOOM.SetSetting("announceInArenas", true)
+HealerOOM.SetSetting("lowManaThreshold", 45)
+HealerOOM.SetSetting("oomThreshold", 2)
+HealerOOM.SetSetting("deathMessage", "Down.")
+HealerOOM.SetSetting("channel", "CUSTOM")
+HealerOOM.SetSetting("customChannel", "healercd")
 page():OnRefresh()
 assert(control(rowByLabel("Enabled"), "CheckButton"):GetChecked() == false, 'OnRefresh must show the master switch off')
 assert(control(rowByLabel("Announce in arenas"), "CheckButton"):GetChecked() == true, 'OnRefresh must show the arena option on')
-assert(HealerOOMDB.enabled == false and HealerOOMDB.announceInArenas == true, 'a refresh must write nothing')
-print('ok - OnRefresh puts the check boxes on the saved table and writes nothing')
+assert(control(rowByLabel("Low mana"), "Slider"):GetValue() == 45 and showsText(rowByLabel("Low mana"), "45%"),
+    'OnRefresh must show the saved low-mana threshold and its percent')
+assert(control(rowByLabel("Out of mana"), "Slider"):GetValue() == 2 and showsText(rowByLabel("Out of mana"), "2%"),
+    'OnRefresh must show the saved out-of-mana threshold and its percent')
+assert(control(rowByLabel("Death"), "EditBox"):GetText() == "Down.",
+    'OnRefresh must show the saved death message')
+assert(control(rowByLabel("Channel"), "DropdownButton"):GetText() == "Custom",
+    'OnRefresh must name the saved channel on its drop-down')
+assert(control(rowByLabel("Channel"), "EditBox"):IsShown() == true
+    and control(rowByLabel("Channel"), "EditBox"):GetText() == "healercd",
+    'OnRefresh must show the saved name of the custom channel')
+assert(HealerOOMDB.enabled == false and HealerOOMDB.announceInArenas == true
+    and HealerOOMDB.lowManaThreshold == 45 and HealerOOMDB.oomThreshold == 2
+    and HealerOOMDB.deathMessage == "Down." and HealerOOMDB.channel == "CUSTOM"
+    and HealerOOMDB.customChannel == "healercd", 'a refresh must write nothing')
+print('ok - OnRefresh puts every control on the saved table and writes nothing')
 
 -- A build that cannot make a check box loses the boxes and nothing
 -- else: the page builds with its rows and registers as usual, and the
