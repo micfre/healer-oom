@@ -39,7 +39,7 @@ Luacheck does **not** enforce the Lua 5.1 syntax. It accepts `//`, bitwise opera
 | `commands.lua` | The chat commands: `/oom` and `/healeroom` as one command, the bare command opening the page, on, off, status, test, probe, now, help, and the unknown word. |
 | `manifest.lua` | The shipped folder: every directive of the specification, the one saved variable, no icon, no dependency, the file order, no stray file, and that only the Announcer mentions the chat-send API. |
 
-Later tickets add their suites to the list in the CI workflow, to this table, and to the loop above.
+The suite list above is the one in the CI workflow. Keep the three lists in step when you add a suite.
 
 ## How to write a suite
 
@@ -107,7 +107,7 @@ game:Fire("UNIT_SPELLCAST_START", "player", "cast-1", 2006)
 
 `game:Fire(event, ...)` delivers the event to every frame that registered for it, in creation order, with the frame, the event, and the payload. A unit event reaches a frame that used `RegisterUnitEvent` only for the units it named. An error in a handler reaches the suite.
 
-The addon is loaded in every session, and it listens for the events of the specification: `ADDON_LOADED`, `PLAYER_LOGIN`, `PLAYER_DEAD`, `PLAYER_ALIVE`, `PLAYER_UNGHOST`, `PLAYER_REGEN_ENABLED`, `UI_ERROR_MESSAGE`, `ROLE_CHANGED_INFORM`, `GROUP_ROSTER_UPDATE`, and the seven cast events, from `UNIT_SPELLCAST_SENT` to `UNIT_SPELLCAST_SUCCEEDED`. So `game:Listens` answers for the addon too, and a scenario about the furnace alone uses event names of its own, as `simulation.lua` does.
+The addon is loaded in every session. It listens for the events of the specification: `ADDON_LOADED`, `PLAYER_LOGIN`, `PLAYER_DEAD`, `PLAYER_ALIVE`, `PLAYER_UNGHOST`, `PLAYER_REGEN_ENABLED`, `UI_ERROR_MESSAGE`, `ROLE_CHANGED_INFORM`, `GROUP_ROSTER_UPDATE`, and the seven cast events, from `UNIT_SPELLCAST_SENT` to `UNIT_SPELLCAST_SUCCEEDED`. So `game:Listens` answers for the addon too. A scenario about the furnace alone uses event names of its own, as `simulation.lua` does.
 
 | Call | Answer |
 | --- | --- |
@@ -126,7 +126,7 @@ game:Advance(3.5)
 
 The session starts at `GetTime() == 0`. `game:Advance(seconds)` runs every timer and ticker that falls due, in order, and sets the clock to each due moment before the callback runs. `C_Timer.NewTicker(interval, callback, iterations)`, `C_Timer.NewTimer(duration, callback)`, and `C_Timer.After(duration, callback)` exist. The callback of a ticker and of a timer receives its handle, with `Cancel()`, `IsCancelled()`, and `Invoke()`. The clock also drives `time()`.
 
-The addon has one ticker of its own. It polls every 0.5 seconds from `PLAYER_LOGIN`, and the Announcer sends on a poll, never between two: a request raised at any moment goes out on the next poll, when the gates pass and three seconds passed since the last line. So a scenario advances the clock by at least half a second before it reads the recorder, and it writes the time it expects as a literal. When the login happens at time zero, the polls fall on the half seconds: 0.5, 1.0, 1.5, and so on.
+The addon has one ticker of its own. It polls every 0.5 seconds from `PLAYER_LOGIN`. The Announcer sends on a poll, never between two. A request raised at any moment goes out on the next poll, when the gates pass and three seconds have passed since the last line. So a scenario advances the clock by at least half a second before it reads the recorder. It writes the time it expects as a literal. When the login happens at time zero, the polls fall on the half seconds: 0.5, 1.0, 1.5, and so on.
 
 The modules receive a poll in the order in which their files load: Context, the ManaReader, the ManaMonitor, and the Announcer. So in one poll the monitor raises its line before the Announcer looks at the queue.
 
@@ -173,7 +173,7 @@ Each knob is a field of `game`. Set it, then fire the event or advance the clock
 | `reads` | `0` | How often the addon asked for the player's mana, by `UnitPower("player", 0)`. Read it before and after a window of polls to prove how many predicates the addon asked for. |
 | `percentReads` | `0` | How often the addon asked for the mana in percent, by `UnitPowerPercent("player", 0)`, with or without a curve. Under strategy B a predicate is one such ask. |
 
-`UnitPowerPercent("player", 0)` answers the mana in percent, secret when the mana is secret. A curve as the fourth argument takes the percent as a fraction from 0 to 1 and answers in its place, secret as well: the game evaluated the curve on the mana. `C_CurveUtil` and `Enum.LuaCurveType` come from the curve fake, in `tests/fake/curve.lua`. A step curve snaps: an input answers the value of the last point at or left of it, so a point is the boundary of its two values. Addon code may not hand a secret to a curve, so `SetType`, `AddPoint`, and `Evaluate` raise on a secret argument. `game.curves.made` counts the curves made, and `game.curves.all` lists them, so a suite can prove one curve per predicate.
+`UnitPowerPercent("player", 0)` answers the mana in percent, secret when the mana is secret. A curve as the fourth argument takes the percent as a fraction from 0 to 1 and answers in its place, secret as well. The game evaluated the curve on the mana. `C_CurveUtil` and `Enum.LuaCurveType` come from the curve fake, in `tests/fake/curve.lua`. A step curve snaps: an input answers the value of the last point at or left of it. So a point is the boundary of its two values. Addon code may not hand a secret to a curve, so `SetType`, `AddPoint`, and `Evaluate` raise on a secret argument. `game.curves.made` counts the curves made, and `game.curves.all` lists them. A suite can prove one curve per predicate.
 
 The mana reader tests itself on `PLAYER_LOGIN`, so a scenario that needs strategy A sets `secret` to `false` before the login, in the setup function of the session. A secret mana is the default. Under it strategy B is at work when the layout channel answers plain widths, which is the default of the simulation. Strategy C is at work when the channel is closed:
 
@@ -242,7 +242,7 @@ While a unit casts a spell, `UnitCastingInfo(token)` answers the cast in progres
 | `casting.name` | A name of the record's own. It wins over the spellbook, and it may be a secret: `game.secret:Wrap("Revive")`. |
 | `game.spells[777] = "Revive"` | The spellbook of the simulation, by spell ID. The five resurrection spells sit at the IDs of the client: 2006, 7328, 2008, 20484, and 50769. A spell the book does not know answers no name. |
 
-The fake does not follow the cast events. A suite fires them as the client does, with the unit first, and keeps the `casting` field coherent with them. `UNIT_SPELLCAST_SENT` carries the recipient, then the cast ID and the spell ID. `UNIT_SPELLCAST_START`, `UNIT_SPELLCAST_STOP`, `UNIT_SPELLCAST_INTERRUPTED`, `UNIT_SPELLCAST_FAILED`, `UNIT_SPELLCAST_FAILED_QUIET`, and `UNIT_SPELLCAST_SUCCEEDED` carry the cast ID and the spell ID. The client can hide the recipient, so a suite hides it with `game.secret:Wrap("Tank")`.
+The fake does not follow the cast events. A suite fires them as the client does, with the unit first, and keeps the `casting` field coherent with them. `UNIT_SPELLCAST_SENT` carries the recipient, then the cast ID and the spell ID. The other six cast events carry the cast ID and the spell ID. The client can hide the recipient, so a suite hides it with `game.secret:Wrap("Tank")`.
 
 **The game messages** (`game.messages`, in `tests/fake/messages.lua`)
 
@@ -286,7 +286,7 @@ tip:Show()                         -- a hidden frame has no layout
 tip:GetWidth()                     -- the width the layout engine computes
 ```
 
-The layout engine is its own fake, in `tests/fake/layout.lua`. It computes the width of a frame from the text of its font strings and its padding. `game.layout.Width(frame)` is the function, and a suite may replace it. `game.layout.charWidth` is the width of a character. `game.layout.secret = true` makes every width a secret, which is how the client closes the layout channel: the curve probe of the mana reader cannot work then. A frame with `SetWidth` answers that width. A hidden frame without a width of its own answers `0`.
+The layout engine is its own fake, in `tests/fake/layout.lua`. It computes the width of a frame from the text of its font strings and its padding. `game.layout.Width(frame)` is the function, and a suite may replace it. `game.layout.charWidth` is the width of a character. `game.layout.secret = true` makes every width a secret. That is how the client closes the layout channel, and the curve probe of the mana reader cannot work then. A frame with `SetWidth` answers that width. A hidden frame without a width of its own answers `0`.
 
 | Knob | Default | Meaning |
 | --- | --- | --- |
@@ -368,7 +368,7 @@ The player sees a line in the chat, a printed line, or the page. A few answers o
 | `HealerOOM.Options.Open()` | Opens the options page through `Settings.OpenToCategory` on the numeric id of its category. Answers whether the call went through. The bare command calls it. |
 | `HealerOOM.OnPoll(poller)` | Registers a function that receives every poll, with the time of the tick. The modules of the addon register theirs this way. |
 
-The answer of Context is the one place that knows a gate failed; the recorder only knows that no line came. So the context suite reads the answer, and the death suite reads the recorder.
+The answer of Context is the one place that knows a gate failed. The recorder only knows that no line came. So the context suite reads the answer, and the death suite reads the recorder.
 
 ### Add-on metadata
 
