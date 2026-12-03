@@ -268,12 +268,12 @@ local strategyB = {
     name = "B",
     reason = nil,        -- what kept B from working at its last test
     widths = nil,        -- the calibrated widths of the two frames, one row per phase each
-    curves = {},         -- one step curve per percent, or false when the curve failed
-    anyCurve = nil,      -- the curve of "above zero"
+    curves = {},         -- one step curve per point of the bar, or the reason of one that failed
     answer = nil,        -- the answer frame: its frame and its font string
     echo = nil,          -- the echo frame: its frame and its font string
     phase = 1,           -- the phase of the last probe
     proved = false,      -- the last probe came back, decoded, and was acknowledged
+    lastReading = nil,   -- the last probe: its answer, whether it is verified, the reason, and the time
 }
 
 -- Whether the player is in combat. An answer that is not true is not
@@ -333,56 +333,43 @@ end
 -- point, YES_VALUE from that point on. Answers the curve, or nil and
 -- the reason. The curve keeps no secret: its points are plain, and
 -- the game evaluates it on the secret mana inside UnitPowerPercent.
+-- Every API is reached through a type check and a protected call, and
+-- the curve is checked on plain numbers before it is used.
 local function stepCurve(at)
-    strategyB.reason = nil
     if type(C_CurveUtil) ~= "table" or type(C_CurveUtil.CreateCurve) ~= "function" then
-        strategyB.reason = "the client has no C_CurveUtil"
-        return nil
+        return nil, "the client has no C_CurveUtil"
     end
     if type(Enum) ~= "table" or type(Enum.LuaCurveType) ~= "table" then
-        strategyB.reason = "the client has no curve types"
-        return nil
+        return nil, "the client has no curve types"
     end
     local ok, curve = pcall(C_CurveUtil.CreateCurve)
     if not ok or curve == nil then
-        strategyB.reason = "the client makes no curve"
-        return nil
+        return nil, "the client makes no curve"
     end
     if not pcall(curve.SetType, curve, Enum.LuaCurveType.Step) then
-        strategyB.reason = "the client makes no step curve"
-        return nil
+        return nil, "the client makes no step curve"
     end
     if not pcall(curve.AddPoint, curve, 0, NO_VALUE) or not pcall(curve.AddPoint, curve, at, YES_VALUE) then
-        strategyB.reason = "the curve takes no points"
-        return nil
+        return nil, "the curve takes no points"
     end
     if not stepsAt(curve, at) then
-        strategyB.reason = "the curve does not step where it should"
-        return nil
+        return nil, "the curve does not step where it should"
     end
     return curve
 end
 
--- The curve of "at or above n percent", made on the first ask and
--- kept. A curve that failed is not made again.
-local function curveFor(percent)
-    local curve = strategyB.curves[percent]
+-- The step curve of a point of the bar, made on the first ask and kept:
+-- one curve per predicate. A curve that failed is not made again: its
+-- reason is kept in its place and comes back with every ask for it.
+local function curveAt(at)
+    local curve = strategyB.curves[at]
     if curve == nil then
-        curve = stepCurve(percent / 100) or false
-        strategyB.curves[percent] = curve
+        local reason
+        curve, reason = stepCurve(at)
+        strategyB.curves[at] = curve or reason
+        if curve == nil then return nil, reason end
     end
-    if curve == false then return nil end
-    return curve
-end
-
--- The curve of "above zero", made on the first ask and kept.
-local function anyCurve()
-    local curve = strategyB.anyCurve
-    if curve == nil then
-        curve = stepCurve(ANY_MANA) or false
-        strategyB.anyCurve = curve
-    end
-    if curve == false then return nil end
+    if type(curve) == "string" then return nil, curve end
     return curve
 end
 
@@ -466,6 +453,15 @@ local function calibrate()
     return true
 end
 
+-- Ends a probe with its answer and, when the reading is unverified, the
+-- reason. The reading is kept for the report, and B is verified by a
+-- probe that came back and by nothing else.
+local function finish(answer, reason)
+    strategyB.lastReading = { answer = answer, verified = reason == nil, reason = reason, at = GetTime() }
+    strategyB.proved = reason == nil
+    return answer
+end
+
 -- One probe, in three steps. First the marker: the answer frame is set
 -- to the marker with the next phase, and its width must be the
 -- calibrated width of the marker. Then the secret: the curve evaluates
@@ -473,28 +469,38 @@ end
 -- The marker again means that the write did not take. Then the echo:
 -- the decoded answer goes back into the echo frame, and its width must
 -- be the calibrated one. Answers true, false, or nil when the reading
--- is unverified. B is verified from a probe that came back, and not
--- from one that did not.
+-- is unverified, with the reason in the last reading.
 local function probe(curve)
-    if strategyB.answer == nil or strategyB.widths == nil then return nil end
+    if strategyB.answer == nil or strategyB.echo == nil or strategyB.widths == nil then
+        return finish(nil, "the curve probe is not calibrated")
+    end
     local phase = 1 - strategyB.phase
     strategyB.phase = phase
-    strategyB.proved = false
-    local row = strategyB.widths.answer[phase + 1]
-    local marker = write(strategyB.answer, MARKER, phase)
-    if marker == nil or math.abs(marker - row.marker) > TOLERANCE then return nil end
-    local result = ask(UnitPowerPercent, "player", 0, false, curve)
-    if type(result) ~= "number" then return nil end
-    local width = write(strategyB.answer, result, phase)
-    if width == nil then return nil end
-    local code = decode(width, row)
-    if code ~= "yes" and code ~= "no" then return nil end
-    local echoed = write(strategyB.echo, VALUES[code], phase)
-    if echoed == nil or math.abs(echoed - strategyB.widths.echo[phase + 1][code]) > TOLERANCE then
-        return nil
+    local row, echoRow = strategyB.widths.answer[phase + 1], strategyB.widths.echo[phase + 1]
+    local marker, trouble = write(strategyB.answer, MARKER, phase)
+    if marker == nil then return finish(nil, "the answer frame: " .. trouble) end
+    if math.abs(marker - row.marker) > TOLERANCE then
+        return finish(nil, "the answer frame does not show the marker")
     end
-    strategyB.proved = true
-    return code == "yes"
+    local result = ask(UnitPowerPercent, "player", 0, false, curve)
+    if type(result) ~= "number" then return finish(nil, "the game answers no percent") end
+    local width
+    width, trouble = write(strategyB.answer, result, phase)
+    if width == nil then return finish(nil, "the answer frame: " .. trouble) end
+    local code = decode(width, row)
+    if code == "marker" then
+        return finish(nil, "the answer frame kept the marker: the write did not take")
+    end
+    if code == nil then
+        return finish(nil, "the answer frame answers a width near none of its calibrated widths")
+    end
+    local echoed
+    echoed, trouble = write(strategyB.echo, VALUES[code], phase)
+    if echoed == nil then return finish(nil, "the echo frame: " .. trouble) end
+    if math.abs(echoed - echoRow[code]) > TOLERANCE then
+        return finish(nil, "the echo frame does not answer the width of " .. code)
+    end
+    return finish(code == "yes", nil)
 end
 
 -- Tests strategy B: the guard, the maximum mana, the calibration out of
@@ -525,13 +531,15 @@ local function testB()
     elseif not calibrate() then
         return
     end
-    local curve = curveFor(CHECK_PERCENT)
-    if curve == nil then return end
-    if probe(curve) == nil then
-        strategyB.reason = "a probe does not come back"
+    local curve, trouble = curveAt(CHECK_PERCENT / 100)
+    if curve == nil then
+        strategyB.reason = trouble
         return
     end
-    strategyB.proved = true
+    if probe(curve) == nil then
+        strategyB.reason = "a probe does not come back: " .. strategyB.lastReading.reason
+        return
+    end
 end
 
 function strategyB.available()
@@ -549,14 +557,14 @@ function strategyB.atLeast(percent)
     end
     if percent <= 0 then return true end
     if percent > 100 then return false end
-    local curve = curveFor(percent)
-    if curve == nil then return nil end
+    local curve, trouble = curveAt(percent / 100)
+    if curve == nil then return finish(nil, trouble) end
     return probe(curve)
 end
 
 function strategyB.aboveZero()
-    local curve = anyCurve()
-    if curve == nil then return nil end
+    local curve, trouble = curveAt(ANY_MANA)
+    if curve == nil then return finish(nil, trouble) end
     return probe(curve)
 end
 
@@ -575,6 +583,31 @@ end
 function strategyB.state()
     if strategyB.proved then return "strategy B: the curve probe is verified" end
     return "strategy B: the curve probe is at work, but its last reading is not verified"
+end
+
+-- The calibrated widths as data for the report: one row per frame and
+-- per phase, the answer frame first, with a width by the name of each
+-- text. Nil without a calibration. The status block and the probe
+-- command print them.
+function strategyB.calibration()
+    local widths = strategyB.widths
+    if widths == nil then return nil end
+    local rows = {}
+    for phase = 0, 1 do
+        local row = widths.answer[phase + 1]
+        rows[#rows + 1] = { frame = "answer", phase = phase, marker = row.marker, no = row.no, yes = row.yes }
+    end
+    for phase = 0, 1 do
+        local row = widths.echo[phase + 1]
+        rows[#rows + 1] = { frame = "echo", phase = phase, no = row.no, yes = row.yes }
+    end
+    return rows
+end
+
+-- The last reading of a probe: the answer, whether it is verified, the
+-- reason when it is not, and the time of the probe.
+function strategyB.reading()
+    return strategyB.lastReading
 end
 
 function strategyB.why()
@@ -715,22 +748,31 @@ function Reader.SelfTest()
     end
 end
 
--- What the reader found: the strategy at work, whether it is verified,
--- and a state line for the status block and the probe command. With no
--- strategy, the line says that the mana cannot be read, and detail says
--- what was wrong with each one.
+-- What the reader found, for the status block and the probe command:
+-- the strategy at work, whether it is verified, and a state line. With
+-- no strategy, the line says that the mana cannot be read, and detail
+-- says what was wrong with each one. Strategy B adds its two facts:
+-- the calibration, the plain widths it measured, one row per frame and
+-- per phase, and its last reading. The other strategies have neither.
 function Reader.Status()
+    local report = { strategy = nil, verified = false, state = nil, detail = nil, calibration = nil, reading = nil }
     if not tested then
-        return { strategy = nil, verified = false, state = "the mana reader has not tested itself yet", detail = nil }
+        report.state = "the mana reader has not tested itself yet"
+        return report
     end
     if current == nil then
-        return {
-            strategy = nil, verified = false,
-            state = "no strategy works: the mana cannot be read",
-            detail = table.concat(failures, "; "),
-        }
+        report.state = "no strategy works: the mana cannot be read"
+        report.detail = table.concat(failures, "; ")
+        return report
     end
-    return { strategy = current.name, verified = current.verified(), state = current.state(), detail = nil }
+    report.strategy = current.name
+    report.verified = current.verified()
+    report.state = current.state()
+    if current == strategyB then
+        report.calibration = strategyB.calibration()
+        report.reading = strategyB.reading()
+    end
+    return report
 end
 
 -- Gate 9 for one announcement kind: does the reader have an answer for

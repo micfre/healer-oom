@@ -356,6 +356,67 @@ assert(reader().AtLeast(26) == true and reader().Status().verified == true, 'and
 assert(#game.chat.sent == 0, 'no line may go out while the readings are unverified, at half mana')
 print('ok - the echo frame acknowledges each probe, and a mismatch marks the reading unverified')
 
+-- The report of the reader, for the status block and the probe command
+-- of later tickets, carries what strategy B measured and what it read
+-- last. The calibration lists the plain widths, one row per frame and
+-- per phase. Each width is the text of a code at seven a digit, plus
+-- the padding of its phase: 12 in phase zero and 162 in phase one. So
+-- the marker is 28 plus the padding, "no" is 7 plus it, and "yes" is
+-- 49 plus it. The last reading says what it answered, whether it was
+-- verified, why it was not, and when it came. A strategy that is not B
+-- reports neither.
+game = world()
+status = reader().Status()
+local calibration = status.calibration
+assert(type(calibration) == "table" and #calibration == 4, 'the report must list four rows of calibration, two frames in two phases')
+assert(calibration[1].frame == "answer" and calibration[1].phase == 0
+    and calibration[1].marker == 40 and calibration[1].no == 19 and calibration[1].yes == 61,
+    'the answer frame in phase zero measures marker 40, no 19, and yes 61')
+assert(calibration[2].frame == "answer" and calibration[2].phase == 1
+    and calibration[2].marker == 190 and calibration[2].no == 169 and calibration[2].yes == 211,
+    'the answer frame in phase one measures marker 190, no 169, and yes 211')
+assert(calibration[3].frame == "echo" and calibration[3].phase == 0 and calibration[3].no == 19 and calibration[3].yes == 61,
+    'the echo frame in phase zero measures no 19 and yes 61')
+assert(calibration[4].frame == "echo" and calibration[4].phase == 1 and calibration[4].no == 169 and calibration[4].yes == 211,
+    'the echo frame in phase one measures no 169 and yes 211')
+local reading = status.reading
+assert(reading.answer == true and reading.verified == true and reading.reason == nil and reading.at == 0,
+    'the last reading right after the login is the probe of the self-test: yes at half mana, verified, at time zero')
+game.mana.current = 20000
+assert(reader().AtLeast(26) == false, 'at 20 percent the predicate answers no')
+reading = reader().Status().reading
+assert(reading.answer == false and reading.verified == true and reading.reason == nil,
+    'and the last reading says no, verified')
+game.layout.skew.HealerOOMManaEcho = 3
+assert(reader().AtLeast(26) == nil, 'an echo that does not come back answers nothing')
+reading = reader().Status().reading
+assert(reading.answer == nil and reading.verified == false and reading.reason == "the echo frame does not answer the width of no",
+    'and the last reading says why: not verified, ' .. tostring(reading.reason))
+game.layout.skew.HealerOOMManaEcho = nil
+game.layout.keepText.HealerOOMManaAnswer = true
+assert(reader().AtLeast(5) == nil, 'a secret write that does not take answers nothing')
+reading = reader().Status().reading
+assert(reading.answer == nil and reading.verified == false and reading.reason == "the answer frame kept the marker: the write did not take",
+    'and the last reading names the marker, not "' .. tostring(reading.reason) .. '"')
+game.layout.keepText.HealerOOMManaAnswer = nil
+game.layout.skew.HealerOOMManaAnswer = 3
+assert(reader().AtLeast(5) == nil, 'an answer frame that does not show the marker answers nothing')
+reading = reader().Status().reading
+assert(reading.answer == nil and reading.verified == false and reading.reason == "the answer frame does not show the marker",
+    'and the last reading says that the marker did not come back, not "' .. tostring(reading.reason) .. '"')
+game.layout.skew.HealerOOMManaAnswer = nil
+assert(reader().AtLeast(5) == true and reader().Status().reading.verified == true, 'and a good probe reads yes again, verified')
+-- Under strategy A and under strategy C the report has neither.
+game = world(function(w) w.mana.secret = false end)
+status = reader().Status()
+assert(status.strategy == "A" and status.calibration == nil and status.reading == nil,
+    'under strategy A the report carries no calibration and no reading')
+game = world(closed)
+status = reader().Status()
+assert(status.strategy == "C" and status.calibration == nil and status.reading == nil,
+    'and under strategy C it carries neither')
+print('ok - the report of strategy B carries its calibration widths and its last reading')
+
 -- Strategy C, the failed cast. The game fires UI_ERROR_MESSAGE when a
 -- cast fails, with the type of the error and its text. Under strategy C
 -- the reader hears the out-of-mana error, and only that one, and hands
