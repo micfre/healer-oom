@@ -186,7 +186,7 @@ The mana reader tests itself on `PLAYER_LOGIN`, so a scenario that needs strateg
 
 Make another unit with `game.units.party1 = { exists = true, name = "Tank" }`.
 
-The resurrecting line looks at `game.target` when the client hides the recipient of a cast. The target is named only when `exists`, `isPlayer`, and `dead` are `true` and `name` is plain. Otherwise the line says "a group member".
+The resurrecting line looks at `game.target` when the client hides the recipient of a cast. The target is named only when it exists, is a player, and is dead or a ghost, and when `name` is plain. Otherwise the line says "a group member".
 
 **The group** (`game.group`, in `tests/fake/group.lua`)
 
