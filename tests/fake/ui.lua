@@ -2,10 +2,11 @@
 -- the client does: a named frame becomes a global, a new frame starts
 -- shown, and a frame keeps its parent and its template. The frame class
 -- is game.Frame; a later ticket adds the methods its addon code needs.
--- The addon of this ticket touches frames for two things only: events
--- and the curve probe of a later ticket. So the fake stays small and
--- real: frames, font strings, tooltips with padding and width, scripts,
--- show and hide, alpha, and the protected answer.
+-- A template the build lacks makes CreateFrame raise, as the client
+-- does for an unknown frame type: the templates the fakes know are in
+-- game.templates, and game:RemoveTemplate(name) takes one away.
+-- Show and hide fire the OnShow and OnHide scripts, once per change,
+-- and a shown child hears them when its parent changes.
 --
 -- The layout engine of the simulation computes a width from the text of
 -- the font strings and the padding. game.layout.Width(frame) is the
@@ -22,6 +23,7 @@ return function(world)
     world.frames = {}
     world.printed = {}
     world.layout = { secret = false, charWidth = 7 }
+    world.templates = { SecureFrameTemplate = true, GameTooltipTemplate = true }
 
     -- The aspects of the secret-value system that the methods below can
     -- set. An API that takes a secret marks its object with one of them.
@@ -49,6 +51,9 @@ return function(world)
     end
 
     function CreateFrame(frameType, name, parent, template)
+        if template ~= nil and not world.templates[template] then
+            error("Unknown frame type '" .. tostring(template) .. "'", 2)
+        end
         local frame = setmetatable({
             type = frameType or "Frame",
             name = name,
@@ -57,6 +62,7 @@ return function(world)
             children = {},
             fontStrings = {},
             scripts = {},
+            hooks = {},
             events = {},
             aspects = {},
             shown = true,
@@ -71,6 +77,14 @@ return function(world)
         table.insert(world.frames, frame)
         if parent and parent.children then table.insert(parent.children, frame) end
         return frame
+    end
+
+    function world:RemoveTemplate(name)
+        self.templates[name] = nil
+    end
+
+    function world:RestoreTemplate(name)
+        self.templates[name] = true
     end
 
     UIParent = CreateFrame("Frame", "UIParent")
@@ -95,17 +109,37 @@ return function(world)
         return self.scripts[name]
     end
 
-    -- A frame is visible when it is shown and its parent is visible.
+    -- Show and hide. A frame is visible when it is shown and its parent
+    -- is visible. Each change fires the script of the frame, OnShow or
+    -- OnHide, and then the hooks the fakes put on the frame, and then the
+    -- same for every child that is shown in its own right: the child
+    -- became visible or stopped being so. A frame that is created shown
+    -- hears nothing.
+    local function changed(frame, script)
+        local handler = frame.scripts and frame.scripts[script]
+        if handler then handler(frame) end
+        local hook = frame.hooks and frame.hooks[script]
+        if hook then hook(frame) end
+        for _, child in ipairs(frame.children or {}) do
+            if child.shown then changed(child, script) end
+        end
+    end
+
     function Frame:Show()
+        if self.shown then return end
         self.shown = true
+        if self:IsVisible() then changed(self, "OnShow") end
     end
 
     function Frame:Hide()
+        if not self.shown then return end
+        local was = self:IsVisible()
         self.shown = false
+        if was then changed(self, "OnHide") end
     end
 
     function Frame:SetShown(shown)
-        self.shown = shown and true or false
+        if shown then self:Show() else self:Hide() end
     end
 
     function Frame:IsShown()
@@ -119,6 +153,18 @@ return function(world)
             frame = frame.parent
         end
         return true
+    end
+
+    -- SetParent moves a frame from the children of one parent to those
+    -- of another.
+    function Frame:SetParent(parent)
+        if self.parent and self.parent.children then
+            for index, child in ipairs(self.parent.children) do
+                if child == self then table.remove(self.parent.children, index) break end
+            end
+        end
+        self.parent = parent
+        if parent and parent.children then table.insert(parent.children, self) end
     end
 
     function Frame:SetAlpha(alpha)
@@ -157,6 +203,10 @@ return function(world)
 
     function Frame:SetPoint(point, relativeTo, relativePoint, x, y)
         self.points[#self.points + 1] = { point, relativeTo, relativePoint, x, y }
+    end
+
+    function Frame:SetAllPoints(relativeTo)
+        self.points[#self.points + 1] = { "ALL", relativeTo }
     end
 
     function Frame:ClearAllPoints()
@@ -210,7 +260,9 @@ return function(world)
 
     -- Font strings hold text. SetText takes a secret. From then on the
     -- client refuses GetText to addon code, because the text aspect is
-    -- secret: the simulation raises on the read.
+    -- secret: the simulation raises on the read. A font string also
+    -- keeps its colour, its font object, its wrap flag, its
+    -- justification, and a height or a width of its own.
     local FontString = {}
     FontString.__index = FontString
     world.FontString = FontString
@@ -218,7 +270,8 @@ return function(world)
     function Frame:CreateFontString(name, layer, template)
         local field = setmetatable({
             type = "FontString", name = name, layer = layer, template = template,
-            parent = self, text = nil, shown = true, aspects = {},
+            parent = self, text = nil, shown = true, aspects = {}, points = {},
+            color = { 1, 1, 1, 1 },
         }, FontString)
         self.fontStrings[#self.fontStrings + 1] = field
         table.insert(self.children, field)
@@ -243,10 +296,62 @@ return function(world)
         return self.text
     end
 
+    function FontString:SetTextColor(r, g, b, a)
+        self.color = { r, g, b, a }
+    end
+
+    function FontString:GetTextColor()
+        return self.color[1], self.color[2], self.color[3], self.color[4]
+    end
+
+    function FontString:SetFontObject(font)
+        self.fontObject = font
+    end
+
+    function FontString:GetFontObject()
+        return self.fontObject
+    end
+
+    function FontString:SetWordWrap(wrap)
+        self.wordWrap = wrap
+    end
+
+    function FontString:GetWordWrap()
+        return self.wordWrap
+    end
+
+    function FontString:SetJustifyH(justify)
+        self.justifyH = justify
+    end
+
+    function FontString:GetJustifyH()
+        return self.justifyH
+    end
+
+    function FontString:SetJustifyV(justify)
+        self.justifyV = justify
+    end
+
+    function FontString:SetPoint(point, relativeTo, relativePoint, x, y)
+        self.points[#self.points + 1] = { point, relativeTo, relativePoint, x, y }
+    end
+
+    FontString.SetAllPoints = Frame.SetAllPoints
+    FontString.ClearAllPoints = Frame.ClearAllPoints
+
+    function FontString:SetWidth(width)
+        self.width = width
+    end
+
+    function FontString:SetHeight(height)
+        self.height = height
+    end
+
     FontString.Show = Frame.Show
     FontString.Hide = Frame.Hide
     FontString.SetShown = Frame.SetShown
     FontString.IsShown = Frame.IsShown
+    FontString.IsVisible = Frame.IsVisible
     FontString.HasSecretValues = Frame.HasSecretValues
     FontString.HasSecretAspect = Frame.HasSecretAspect
     FontString.HasAnySecretAspect = Frame.HasAnySecretAspect
@@ -261,13 +366,19 @@ return function(world)
 
     FontString.GetUnboundedStringWidth = FontString.GetStringWidth
 
-    -- A font string is one line high: twelve units.
-    function FontString:GetHeight()
+    -- A font string is one line high, twelve units, unless it got a
+    -- height of its own.
+    function FontString:GetLineHeight()
         return 12
     end
 
+    function FontString:GetHeight()
+        return self.height or self:GetLineHeight()
+    end
+
     FontString.GetWidth = function(self)
-        local width = self:GetStringWidth()
+        local width = self.width
+        if width == nil then width = self:GetStringWidth() end
         if world.layout.secret then return world.secret:Wrap(width) end
         return width
     end

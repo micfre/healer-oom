@@ -634,6 +634,251 @@ assert(GetAddOnMetadata("HealerOOM", "Nope") == nil, 'an unknown field answers n
 assert(GetAddOnMetadata("OtherAddon", "Version") == nil, 'another addon answers nil')
 print('ok - GetAddOnMetadata answers from the manifest')
 
+-- Show and hide fire the OnShow and OnHide scripts of a frame, once per
+-- change, as the client does. A child that is shown in its own right
+-- hears them too when its parent changes, because that is when it
+-- becomes visible or stops being so. A frame that is created shown
+-- hears nothing: no script exists on it yet.
+local page = CreateFrame("Frame", "SimPage", UIParent)
+page:Hide()
+local shown, hidden = 0, 0
+page:SetScript("OnShow", function() shown = shown + 1 end)
+page:SetScript("OnHide", function() hidden = hidden + 1 end)
+page:Show()
+assert(shown == 1 and page:IsShown() == true and page:IsVisible() == true, 'Show must fire OnShow once')
+page:Show()
+assert(shown == 1, 'showing a shown frame must fire nothing')
+page:Hide()
+page:Hide()
+assert(hidden == 1 and page:IsVisible() == false, 'Hide must fire OnHide once, and hiding a hidden frame nothing')
+page:SetShown(true)
+assert(shown == 2, 'SetShown(true) must fire OnShow')
+page:SetShown(false)
+assert(hidden == 2, 'SetShown(false) must fire OnHide')
+local child = CreateFrame("Frame", nil, page)
+local childShown, childHidden = 0, 0
+child:SetScript("OnShow", function() childShown = childShown + 1 end)
+child:SetScript("OnHide", function() childHidden = childHidden + 1 end)
+page:Show()
+assert(shown == 3 and childShown == 1, 'a shown child must hear OnShow when its parent is shown')
+page:Hide()
+assert(childHidden == 1, 'a shown child must hear OnHide when its parent is hidden')
+print('ok - Show, Hide, and SetShown fire OnShow and OnHide, on the frame and on its shown children')
+
+-- SetParent moves a frame from one parent to another. The options window
+-- re-parents a canvas when it shows it and leaves it without a parent
+-- when it hides it.
+local holder = CreateFrame("Frame", "SimHolder", UIParent)
+page:SetParent(holder)
+assert(page.parent == holder and page:IsVisible() == false, 'SetParent must change the parent')
+page:SetParent(nil)
+assert(page.parent == nil and page:IsVisible() == false, 'a hidden frame stays invisible without a parent')
+page:Show()
+assert(page:IsVisible() == true, 'a shown frame without a parent is visible')
+print('ok - SetParent moves a frame, and visibility follows the chain of parents')
+
+-- The settings API is a spy. Every call is recorded with its arguments
+-- and their count, in order. The registration of a canvas answers a
+-- category with the id the client assigns, and the category answers its
+-- id and its name. A knob makes one call raise, as the client does when
+-- it refuses a call. The old interface-options functions are counted.
+local refreshed = 0
+page.OnRefresh = function() refreshed = refreshed + 1 end
+local category = Settings.RegisterCanvasLayoutCategory(page, "Sim Page")
+assert(type(category) == "table" and type(category:GetID()) == "number" and category:GetName() == "Sim Page",
+    'RegisterCanvasLayoutCategory must answer a category with GetID and GetName')
+Settings.RegisterAddOnCategory(category)
+Settings.OpenToCategory(category:GetID())
+Settings.OpenToCategory(category:GetID(), "Sim Element")
+assert(Settings.GetCategory("Sim Page") == category, 'GetCategory must find a registered category by name')
+assert(Settings.GetCategory("No Such Page") == nil, 'GetCategory must answer nil for an unknown name')
+local calls = game.settings.calls
+assert(calls[#calls - 3].name == "RegisterCanvasLayoutCategory" and calls[#calls - 3].args[1] == page
+    and calls[#calls - 3].args[2] == "Sim Page" and calls[#calls - 3].count == 2,
+    'the spy must record the registration of the canvas with the frame and the name')
+assert(calls[#calls - 2].name == "RegisterAddOnCategory" and calls[#calls - 2].args[1] == category,
+    'the spy must record the registration of the category')
+assert(calls[#calls - 1].name == "OpenToCategory" and calls[#calls - 1].args[1] == category:GetID()
+    and calls[#calls - 1].count == 1,
+    'the spy must record OpenToCategory with the id and the count of its arguments')
+assert(calls[#calls].name == "OpenToCategory" and calls[#calls].args[2] == "Sim Element" and calls[#calls].count == 2,
+    'the spy must record a second argument of OpenToCategory')
+assert(Settings.GetCategory("Sim Page"):GetID() ~= Settings.RegisterCanvasLayoutCategory(page, "Other Page"):GetID(),
+    'each category must get its own id')
+game.settings.fail = "RegisterAddOnCategory"
+assert(not pcall(Settings.RegisterAddOnCategory, category), 'the fail knob must make a call raise')
+game.settings.fail = nil
+assert(pcall(Settings.RegisterAddOnCategory, category), 'and the call must go through again when the knob is off')
+assert(game.settings.legacy == 0, 'the old interface-options functions start at zero calls')
+InterfaceOptions_AddCategory(page)
+assert(game.settings.legacy == 1, 'a call of an old interface-options function must be counted')
+print('ok - the settings API is a spy: calls in order, a category with an id, a fail knob, and a count of the old functions')
+
+-- The options window shows a canvas the way the client does: it
+-- re-parents the frame to the canvas of the window, anchors it on all
+-- sides, shows it, and calls OnRefresh. When the player leaves the
+-- category, the frame loses its parent, its anchors, and its shown
+-- state. game:ShowPage(frame) and game:HidePage(frame) do the same.
+page:Hide()
+page:SetPoint("TOPLEFT", 0, 0)
+game:ShowPage(page)
+assert(page.parent == game.settingsCanvas and page:IsShown() == true, 'ShowPage must re-parent and show the page')
+assert(page.points[#page.points][1] == "ALL", 'ShowPage must anchor the page on all sides of the canvas')
+assert(refreshed == 1, 'ShowPage must call OnRefresh once')
+game:HidePage(page)
+assert(page.parent == nil and page:IsShown() == false and #page.points == 0,
+    'HidePage must take the parent, the anchors, and the shown state away')
+print('ok - ShowPage and HidePage do what the options window does with a canvas')
+
+-- A font string takes a colour, a font object, a wrap flag, a
+-- justification, and a size of its own, and answers them back.
+local field = page:CreateFontString(nil, "OVERLAY", nil)
+field:SetTextColor(0.5, 0.5, 0.5, 1)
+local r, g, b, a = field:GetTextColor()
+assert(r == 0.5 and g == 0.5 and b == 0.5 and a == 1, 'GetTextColor must answer the colour SetTextColor took')
+field:SetFontObject(GameFontNormal)
+assert(field:GetFontObject() == GameFontNormal and type(GameFontHighlight) == "table",
+    'SetFontObject must keep the font object, and the fonts of the client must exist')
+field:SetWordWrap(false)
+assert(field:GetWordWrap() == false, 'GetWordWrap must answer SetWordWrap')
+field:SetJustifyH("LEFT")
+assert(field:GetJustifyH() == "LEFT", 'GetJustifyH must answer SetJustifyH')
+field:SetHeight(14)
+assert(field:GetHeight() == 14, 'a font string with a height of its own must answer it, not one line')
+field:SetText("hello")
+assert(field:GetText() == "hello", 'SetText must keep the text')
+field:SetPoint("TOPLEFT", page, "TOPLEFT", 16, -8)
+assert(field.points[1][1] == "TOPLEFT" and field.points[1][4] == 16 and field.points[1][5] == -8,
+    'a font string must keep its anchors')
+print('ok - a font string keeps its colour, its font, its wrap flag, and its size')
+
+-- A template the build lacks makes CreateFrame raise, as the client
+-- does for an unknown frame type. The templates the fakes know are
+-- listed, and game:RemoveTemplate(name) takes one away for a scenario.
+assert(pcall(CreateFrame, "Frame", nil, nil, "NoSuchTemplate") == false,
+    'CreateFrame must raise for a template the build lacks')
+assert(pcall(CreateFrame, "Frame", nil, nil, "UICheckButtonTemplate"), 'a known template must work')
+game:RemoveTemplate("UICheckButtonTemplate")
+assert(pcall(CreateFrame, "Frame", nil, nil, "UICheckButtonTemplate") == false, 'RemoveTemplate must make a template raise')
+game:RestoreTemplate("UICheckButtonTemplate")
+assert(pcall(CreateFrame, "Frame", nil, nil, "UICheckButtonTemplate"), 'RestoreTemplate must bring it back')
+print('ok - CreateFrame raises for a template the build lacks, and a suite picks which')
+
+-- The widgets of a row. A check box flips before OnClick runs, as the
+-- client does it, and answers true or false. A button holds a text and
+-- fires OnClick with the button clicked.
+local check = CreateFrame("CheckButton", nil, page, "UICheckButtonTemplate")
+local clicks = {}
+check:SetScript("OnClick", function(self, button) clicks[#clicks + 1] = tostring(self:GetChecked()) .. ":" .. button end)
+assert(check.type == "CheckButton" and check:GetChecked() == false, 'a new check box starts unchecked')
+check:Click()
+assert(check:GetChecked() == true and clicks[1] == "true:LeftButton", 'a click must flip the box before OnClick runs')
+check:Click("RightButton")
+assert(check:GetChecked() == false and clicks[2] == "false:RightButton", 'a second click must flip it back')
+local button = CreateFrame("Button", nil, page, "UIPanelButtonTemplate")
+local pressed = 0
+button:SetText("Reset to defaults")
+button:SetScript("OnClick", function() pressed = pressed + 1 end)
+button:Click()
+assert(button:GetText() == "Reset to defaults" and pressed == 1, 'a button must keep its text and fire OnClick')
+print('ok - a check box flips before OnClick, and a button holds a text and fires OnClick')
+
+-- A slider keeps its range, its step, and its thumb, and SetValue fires
+-- OnValueChanged with the value it stored.
+local slider = CreateFrame("Slider", nil, page)
+slider:SetOrientation("HORIZONTAL")
+slider:SetMinMaxValues(5, 50)
+slider:SetValueStep(5)
+slider:SetObeyStepOnDrag(true)
+slider:SetThumbTexture("Interface\\Buttons\\SliderBar-Thumb")
+local values = {}
+slider:SetScript("OnValueChanged", function(_, value) values[#values + 1] = value end)
+slider:SetValue(30)
+assert(slider:GetValue() == 30 and values[1] == 30, 'SetValue must store the value and fire OnValueChanged with it')
+slider:SetValue(60)
+assert(slider:GetValue() == 50, 'a value above the maximum must come down to it')
+slider:SetValue(2)
+assert(slider:GetValue() == 5, 'a value below the minimum must come up to it')
+assert(slider.min == 5 and slider.max == 50 and slider.step == 5 and slider.obeyStep == true
+    and slider.orientation == "HORIZONTAL" and slider.thumb == "Interface\\Buttons\\SliderBar-Thumb",
+    'a slider must keep its range, its step, its orientation, and its thumb')
+assert(slider.template == nil, 'a slider made without a template has none')
+local track = slider:CreateTexture(nil, "BACKGROUND")
+track:SetAllPoints(slider)
+track:SetColorTexture(0.3, 0.3, 0.3, 0.9)
+assert(track.type == "Texture" and track.color[2] == 0.3 and track.points[1][1] == "ALL",
+    'a texture must keep its colour and its anchors')
+print('ok - a slider keeps its range and fires OnValueChanged; a texture keeps its colour')
+
+-- An edit box fires OnTextChanged on SetText and on Type, cuts the text
+-- at MaxLetters, keeps a colour, and fires the focus scripts.
+local box = CreateFrame("EditBox", nil, page, "InputBoxTemplate")
+local changed, focus = {}, {}
+box:SetScript("OnTextChanged", function(self) changed[#changed + 1] = self:GetText() end)
+box:SetScript("OnEditFocusGained", function() focus[#focus + 1] = "gained" end)
+box:SetScript("OnEditFocusLost", function() focus[#focus + 1] = "lost" end)
+box:SetMaxLetters(5)
+box:SetText("abcdefgh")
+assert(box:GetText() == "abcde" and changed[1] == "abcde", 'SetText must cut the text at MaxLetters and fire OnTextChanged')
+box:Type("x")
+assert(box:GetText() == "abcde", 'typing at the limit must add nothing')
+assert(box.maxLetters == 5 and box:HasText() == true, 'MaxLetters must be kept, and HasText must answer')
+box:SetText("")
+assert(box:HasText() == false and changed[#changed] == "", 'an empty box has no text')
+box:SetTextColor(0.5, 0.5, 0.5, 1)
+r, g, b, a = box:GetTextColor()
+assert(r == 0.5 and g == 0.5 and b == 0.5 and a == 1, 'an edit box must keep its colour')
+assert(box:HasFocus() == false, 'a new edit box has no focus')
+box:SetFocus()
+assert(box:HasFocus() == true and focus[1] == "gained", 'SetFocus must fire OnEditFocusGained')
+box:ClearFocus()
+assert(box:HasFocus() == false and focus[2] == "lost", 'ClearFocus must fire OnEditFocusLost')
+print('ok - an edit box fires OnTextChanged, cuts at MaxLetters, and fires the focus scripts')
+
+-- A drop-down button is an intrinsic type. SetupMenu keeps the
+-- generator; the menu opens on a click and runs the generator against
+-- a root description of the client's shape; a radio selects through
+-- its callback, and the text of the button becomes the text of the
+-- selected radio. A template the build lacks is the scenario of the
+-- chain of templates the page tries.
+local current = "PARTY"
+local dropdown = CreateFrame("DropdownButton", nil, page, "WowStyle1DropdownTemplate")
+assert(dropdown.type == "DropdownButton" and dropdown.template == "WowStyle1DropdownTemplate",
+    'a drop-down button must keep its type and its template')
+local generated = 0
+dropdown:SetupMenu(function(frame, root)
+    generated = generated + 1
+    assert(frame == dropdown, 'the generator must get the drop-down button')
+    root:CreateRadio("Party", function(data) return current == data end, function(data) current = data end, "PARTY")
+    root:CreateRadio("Raid", function(data) return current == data end, function(data) current = data end, "RAID")
+end)
+assert(type(dropdown.menuGenerator) == "function" and dropdown:IsMenuOpen() == false, 'SetupMenu must keep the generator')
+-- The button is shown in its own right, so SetupMenu generated the menu
+-- at once, as the client does; a click opens the menu and generates again.
+assert(generated == 1 and dropdown:GetText() == "Party", 'a shown drop-down button must name the selected radio at once')
+dropdown:Click()
+assert(dropdown:IsMenuOpen() == true and generated == 2, 'a click must open the menu and run the generator again')
+assert(#dropdown.menu.radios == 2 and dropdown.menu.radios[2].text == "Raid" and dropdown.menu.radios[2].data == "RAID",
+    'the root description must keep the radios with their texts and their data')
+dropdown.menu.radios[2]:Select()
+assert(current == "RAID" and dropdown:GetText() == "Raid" and dropdown:IsMenuOpen() == false,
+    'a selected radio must run its callback, set the text, and close the menu')
+assert(dropdown.menu.radios[1].isSelected("PARTY") == false and dropdown.menu.radios[2].isSelected("RAID") == true,
+    'the radios must answer whether they are selected')
+dropdown:SetDefaultText("Pick one")
+assert(dropdown:GetText() == "Raid", 'a selected radio wins over the default text')
+game:RemoveTemplate("WowStyle1DropdownTemplate")
+assert(pcall(CreateFrame, "DropdownButton", nil, page, "WowStyle1DropdownTemplate") == false,
+    'the chain must find WowStyle1 gone when the build lacks it')
+local second = CreateFrame("DropdownButton", nil, page, "WowStyle2DropdownTemplate")
+assert(second.template == "WowStyle2DropdownTemplate", 'WowStyle2 must work when it is there')
+game:RemoveTemplate("WowStyle2DropdownTemplate")
+local bare = CreateFrame("DropdownButton", nil, page)
+assert(bare.type == "DropdownButton" and bare.template == nil, 'a drop-down button without a template is still a DropdownButton')
+game:RestoreTemplate("WowStyle1DropdownTemplate")
+game:RestoreTemplate("WowStyle2DropdownTemplate")
+print('ok - a drop-down button keeps its generator, opens a menu of radios, and shows the selected text')
+
 -- The functions of the secret system are globals of the client, and
 -- every session installs them again. A suite that takes one away in one
 -- session, game:RemoveApi("issecretvalue"), gets it back in the next.

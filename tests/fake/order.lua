@@ -5,10 +5,13 @@
 -- clock comes first because recorders stamp their lines with its time,
 -- the secret service comes before the frames whose widths may be
 -- secret, and the frames come before the events that register on them.
+-- The options service layers the widgets of the page on the frames, so
+-- it comes after them.
 return {
     "clock",
     "secret",
     "ui",
+    "options",
     "events",
     "unit",
     "group",
