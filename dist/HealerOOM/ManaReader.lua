@@ -27,8 +27,9 @@
 --      UnitPowerMax("player", 0) are used when both pass the secret
 --      guard, and the predicates are plain arithmetic. This is the
 --      strategy of a realm that shows the numbers.
---   B  the curve probe. It comes with its own ticket and takes its
---      place here, between A and C.
+--   B  the curve probe. The game compares the mana with a step curve,
+--      and the addon reads the answer through the layout of a
+--      protected tooltip frame. The design is at the strategy.
 --   C  the failed cast. The game says "out of mana" when a cast fails
 --      for mana. C answers the out-of-mana question from that, and
 --      nothing else.
@@ -44,10 +45,10 @@
 -- type and the text of the message, the name that GetGameMessageInfo
 -- gives, the two globals, and the answer of the combat question. So C
 -- keeps its type checks and its protected calls, and needs no guard. On
--- a client without the guard, strategy A is out and strategy C is at
--- work. Every game function is reached through a type check and a
--- protected call, so a build without it costs that answer and nothing
--- else.
+-- a client without the guard, strategy A and strategy B are out, because
+-- neither can prove a number plain, and strategy C is at work. Every
+-- game function is reached through a type check and a protected call, so
+-- a build without it costs that answer and nothing else.
 --
 -- The self-test. The reader walks the list and picks the first strategy
 -- that is available. It does so on PLAYER_LOGIN and again when the
@@ -102,10 +103,12 @@ local function hidden(value)
 end
 
 -- A plain number: the value itself when the guard says it is plain and
--- it is a number that is not NaN, and nil otherwise.
+-- it is a number that is not NaN, and nil with the reason otherwise.
+-- Strategy A asks only for the number. Strategy B keeps the reason for
+-- its report.
 local function plainNumber(value)
-    if hidden(value) then return nil end
-    if type(value) ~= "number" or value ~= value then return nil end
+    if hidden(value) then return nil, "hidden" end
+    if type(value) ~= "number" or value ~= value then return nil, "not a number" end
     return value
 end
 
@@ -176,6 +179,334 @@ function strategyA.why()
     if mana == nil then return "the mana is hidden" end
     if maximum == nil then return "the maximum mana is hidden" end
     return "the maximum mana is not above zero"
+end
+
+-- Strategy B, the curve probe.
+--
+-- The question goes to the game, and the answer comes back through
+-- the layout of a frame. Addon code never sees a number of the mana.
+--
+-- The curve. One step curve per predicate, made once and kept. The
+-- curve takes the mana as a fraction of the bar, from 0 to 1, and
+-- answers NO_VALUE below a point of the bar and YES_VALUE from that
+-- point on: the step point is the threshold, with YES_VALUE on its
+-- right, so a mana of exactly the threshold answers yes. The curve of
+-- "above zero" has its point far below one point of mana.
+-- UnitPowerPercent evaluates the curve with the mana, and the result
+-- is a secret number that the game computed. A curve is checked when
+-- it is made, with plain numbers just below, at, and just above its
+-- point, because the client may step somewhere else.
+--
+-- What is written. The answer frame is a protected tooltip, shown at
+-- alpha 0. Its font string takes the secret through
+-- SetFormattedText("%d", result): the game formats the number, and
+-- the addon only passes it on. NO_VALUE has one digit and YES_VALUE
+-- has seven, so the two answers make texts of very different widths.
+-- The right padding carries the phase bit: PADDING plus
+-- PHASE_STEP for the phase one.
+--
+-- What is read back. The width of the answer frame, a plain number:
+-- the text plus the padding. Calibration measured that width for each
+-- answer in each phase with plain numbers, four widths in all. A
+-- width decodes to the answer whose calibrated width is within
+-- TOLERANCE, and to nothing when both answers are that near or
+-- neither is.
+--
+-- The phase bit. Every probe flips the phase. A frame that did not
+-- take the write still shows the other phase. Its width is near no
+-- width of the current phase, because calibration requires the four
+-- widths to differ pairwise by more than the tolerance. So a stale
+-- frame cannot answer.
+--
+-- Calibration. Out of combat, with plain numbers. The maximum mana
+-- must be a plain number above zero, because the game makes the
+-- fraction from it. The four widths must be plain numbers above zero
+-- that differ pairwise by more than the tolerance. The reader then
+-- probes once with the curve in the middle of the range, and the
+-- reading must come back. A failure at any step marks B unavailable
+-- for this test, with the reason, and the reader falls back to the
+-- next strategy. The next test, after combat or on request, tries
+-- again: a calibration made before combat is kept in combat.
+local NO_VALUE = 1
+local YES_VALUE = 1111111
+local PADDING = 12
+local PHASE_STEP = 150
+local TOLERANCE = 0.5
+local ANY_MANA = 0.000000001     -- a billionth of the bar, below one point of any pool of mana
+local CHECK_PERCENT = 50         -- the curve the self-test probes with
+
+local strategyB = {
+    name = "B",
+    reason = nil,        -- what kept B from working at its last test
+    widths = nil,        -- the calibrated widths, one row per phase
+    curves = {},         -- one step curve per percent, or false when the curve failed
+    anyCurve = nil,      -- the curve of "above zero"
+    answer = nil,        -- the answer frame: its frame and its font string
+    phase = 1,           -- the phase of the last probe
+    proved = false,      -- a probe came back since the last calibration
+}
+
+-- Whether the player is in combat. An answer that is not true is not
+-- combat: an absent function, a raise, or another value.
+local function inCombat()
+    return ask(InCombatLockdown) == true
+end
+
+-- The width of a frame, a plain number above zero, or nil with the
+-- reason when it is unreadable: the frame is not shown, the game answers
+-- nothing, the width is hidden, it is not a number, or it is not above
+-- zero. This is the one read of the probe, and the guard stands in it.
+local function widthOf(frame)
+    if ask(frame.IsShown, frame) ~= true then return nil, "the frame is not shown" end
+    local answered = ask(frame.GetWidth, frame)
+    if answered == nil then return nil, "the game answers no width" end
+    local width, trouble = plainNumber(answered)
+    if width == nil then return nil, "the width is " .. trouble end
+    if width <= 0 then return nil, "the width is not above zero" end
+    return width
+end
+
+-- Writes a value, secret or plain, as the text of a probe frame, with
+-- the padding of a phase, and answers the width of the frame, or nil
+-- with the reason when the width is unreadable.
+local function write(probeFrame, value, phase)
+    local frame, text = probeFrame.frame, probeFrame.text
+    pcall(frame.SetPadding, frame, PADDING + phase * PHASE_STEP, 0, 0, 0)
+    pcall(text.SetFormattedText, text, "%d", value)
+    return widthOf(frame)
+end
+
+-- Decodes the width of a probe against the calibrated widths of its
+-- phase: the answer whose width is within the tolerance, or nil when
+-- both answers are that near or neither is.
+local function decode(width, phase)
+    local row = strategyB.widths and strategyB.widths[phase + 1]
+    if row == nil then return nil end
+    local nearNo = math.abs(width - row.no) <= TOLERANCE
+    local nearYes = math.abs(width - row.yes) <= TOLERANCE
+    if nearNo == nearYes then return nil end
+    return nearYes
+end
+
+-- Whether a curve steps where it should, on plain numbers: NO_VALUE
+-- just below its point, YES_VALUE at the point and just above it.
+local function stepsAt(curve, at)
+    local below = plainNumber(ask(curve.Evaluate, curve, at - at / 1000))
+    local atPoint = plainNumber(ask(curve.Evaluate, curve, at))
+    local above = plainNumber(ask(curve.Evaluate, curve, at + at / 1000))
+    return below == NO_VALUE and atPoint == YES_VALUE and above == YES_VALUE
+end
+
+-- Makes one step curve: NO_VALUE from the start of the bar up to a
+-- point, YES_VALUE from that point on. Answers the curve, or nil and
+-- the reason. The curve keeps no secret: its points are plain, and
+-- the game evaluates it on the secret mana inside UnitPowerPercent.
+local function stepCurve(at)
+    strategyB.reason = nil
+    if type(C_CurveUtil) ~= "table" or type(C_CurveUtil.CreateCurve) ~= "function" then
+        strategyB.reason = "the client has no C_CurveUtil"
+        return nil
+    end
+    if type(Enum) ~= "table" or type(Enum.LuaCurveType) ~= "table" then
+        strategyB.reason = "the client has no curve types"
+        return nil
+    end
+    local ok, curve = pcall(C_CurveUtil.CreateCurve)
+    if not ok or curve == nil then
+        strategyB.reason = "the client makes no curve"
+        return nil
+    end
+    if not pcall(curve.SetType, curve, Enum.LuaCurveType.Step) then
+        strategyB.reason = "the client makes no step curve"
+        return nil
+    end
+    if not pcall(curve.AddPoint, curve, 0, NO_VALUE) or not pcall(curve.AddPoint, curve, at, YES_VALUE) then
+        strategyB.reason = "the curve takes no points"
+        return nil
+    end
+    if not stepsAt(curve, at) then
+        strategyB.reason = "the curve does not step where it should"
+        return nil
+    end
+    return curve
+end
+
+-- The curve of "at or above n percent", made on the first ask and
+-- kept. A curve that failed is not made again.
+local function curveFor(percent)
+    local curve = strategyB.curves[percent]
+    if curve == nil then
+        curve = stepCurve(percent / 100) or false
+        strategyB.curves[percent] = curve
+    end
+    if curve == false then return nil end
+    return curve
+end
+
+-- The curve of "above zero", made on the first ask and kept.
+local function anyCurve()
+    local curve = strategyB.anyCurve
+    if curve == nil then
+        curve = stepCurve(ANY_MANA) or false
+        strategyB.anyCurve = curve
+    end
+    if curve == false then return nil end
+    return curve
+end
+
+-- Makes a probe frame: a protected tooltip with one font string, shown
+-- at alpha 0 and anchored off the screen, so that it takes no mouse.
+-- Answers the frame and its font string, or nil when the client cannot
+-- make one that is protected. The calls after the creation are out of
+-- combat: a calibration makes the frames, never a probe.
+local function makeFrame(name)
+    if type(CreateFrame) ~= "function" then return nil end
+    if type(UIParent) ~= "table" and type(UIParent) ~= "userdata" then return nil end
+    local ok, frame = pcall(CreateFrame, "GameTooltip", name, UIParent, "SecureFrameTemplate")
+    if not ok or frame == nil then return nil end
+    if ask(frame.IsProtected, frame) ~= true then return nil end
+    local made, text = pcall(frame.CreateFontString, frame, nil, "OVERLAY", "GameTooltipText")
+    if not made or text == nil then return nil end
+    pcall(frame.AddFontStrings, frame, text, nil)
+    pcall(frame.ClearAllPoints, frame)
+    pcall(frame.SetPoint, frame, "TOPLEFT", UIParent, "TOPLEFT", -200, 200)
+    pcall(frame.SetAlpha, frame, 0)
+    pcall(frame.Show, frame)
+    return { frame = frame, text = text }
+end
+
+-- Calibration: out of combat, with plain numbers. Measures the width
+-- of the answer frame for each answer in each phase, and checks that
+-- the four widths can be told apart. Answers true, or false with the
+-- reason. A calibration starts over: a probe must prove B again.
+local function calibrate()
+    strategyB.widths = nil
+    strategyB.proved = false
+    if strategyB.answer == nil then strategyB.answer = makeFrame("HealerOOMManaAnswer") end
+    if strategyB.answer == nil then
+        strategyB.reason = "the client makes no protected tooltip"
+        return false
+    end
+    local widths, every = {}, {}
+    for phase = 0, 1 do
+        local no, trouble = write(strategyB.answer, NO_VALUE, phase)
+        local yes
+        if no ~= nil then yes, trouble = write(strategyB.answer, YES_VALUE, phase) end
+        if no == nil or yes == nil then
+            strategyB.reason = "a width cannot be read: " .. trouble
+            return false
+        end
+        widths[phase + 1] = { phase = phase, no = no, yes = yes }
+        every[#every + 1] = no
+        every[#every + 2] = yes
+    end
+    for first = 1, #every do
+        for second = first + 1, #every do
+            if math.abs(every[first] - every[second]) <= TOLERANCE then
+                strategyB.reason = "the widths cannot be told apart"
+                return false
+            end
+        end
+    end
+    strategyB.widths = widths
+    return true
+end
+
+-- One probe: the secret answer of a curve goes to the answer frame
+-- with the next phase, the width comes back, and the width is decoded.
+-- Answers true, false, or nil when the reading is unreadable.
+local function probe(curve)
+    if strategyB.answer == nil or strategyB.widths == nil then return nil end
+    local phase = 1 - strategyB.phase
+    strategyB.phase = phase
+    local result = ask(UnitPowerPercent, "player", 0, false, curve)
+    if type(result) ~= "number" then return nil end
+    local width = write(strategyB.answer, result, phase)
+    if width == nil then return nil end
+    return decode(width, phase)
+end
+
+-- Tests strategy B: the guard, the maximum mana, the calibration out of
+-- combat, and one probe with the curve in the middle of the range. The
+-- reason says what kept B from working.
+local function testB()
+    strategyB.reason = nil
+    if guard() == nil then
+        strategyB.reason = "the client has no secret guard"
+        return
+    end
+    local maximum = plainNumber(ask(UnitPowerMax, "player", 0))
+    if maximum == nil then
+        strategyB.reason = "the maximum mana is hidden"
+        return
+    end
+    if maximum <= 0 then
+        strategyB.reason = "the maximum mana is not above zero"
+        return
+    end
+    -- Nothing is calibrated in combat. A calibration made before
+    -- combat is kept.
+    if inCombat() then
+        if strategyB.widths == nil then
+            strategyB.reason = "the calibration waits for the end of combat"
+            return
+        end
+    elseif not calibrate() then
+        return
+    end
+    local curve = curveFor(CHECK_PERCENT)
+    if curve == nil then return end
+    if probe(curve) == nil then
+        strategyB.reason = "a probe does not come back"
+        return
+    end
+    strategyB.proved = true
+end
+
+function strategyB.available()
+    testB()
+    return strategyB.reason == nil
+end
+
+-- "At or above n percent" asks the curve of n. A whole number from 1
+-- to 100 has a curve. Zero is under every mana and no mana is over the
+-- whole bar, so those two need no curve, as under strategy A. A percent
+-- that is not a whole number has no curve and no answer.
+function strategyB.atLeast(percent)
+    if type(percent) ~= "number" or percent ~= math.floor(percent) then
+        return nil
+    end
+    if percent <= 0 then return true end
+    if percent > 100 then return false end
+    local curve = curveFor(percent)
+    if curve == nil then return nil end
+    return probe(curve)
+end
+
+function strategyB.aboveZero()
+    local curve = anyCurve()
+    if curve == nil then return nil end
+    return probe(curve)
+end
+
+-- Strategy B hears no failed cast.
+function strategyB.failedCast()
+    return false
+end
+
+-- Strategy B is verified by a probe that came back since the last
+-- calibration. The self-test runs that probe, so B is at work only
+-- when it is verified.
+function strategyB.verified()
+    return strategyB.proved
+end
+
+function strategyB.state()
+    return "strategy B: the curve probe is verified"
+end
+
+function strategyB.why()
+    return strategyB.reason or "the curve probe does not work"
 end
 
 -- Strategy C, the failed cast. The game fires UI_ERROR_MESSAGE when a
@@ -292,9 +623,9 @@ function strategyC.why()
 end
 
 -- The strategies in the order of the preference: A, then B, then C.
--- Strategy B takes its place between A and C when its ticket comes.
 local STRATEGIES = {
     strategyA,
+    strategyB,
     strategyC,
 }
 

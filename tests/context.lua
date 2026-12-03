@@ -532,6 +532,14 @@ assert(HealerOOM.Context.Evaluate("RESURRECT").allowed == true and HealerOOM.Con
     'every line that is not the low mana line passes every gate in the world of the walk at the end')
 print('ok - gate 9: under strategy C, the out-of-mana line passes and the low mana line fails')
 
+-- With the mana secret and the layout channel open, strategy B is at
+-- work, and both mana lines pass gate 9.
+session = world()
+assert(HealerOOM.Context.Evaluate("LOW_MANA").gates[9].ok == true
+    and HealerOOM.Context.Evaluate("OUT_OF_MANA").gates[9].ok == true,
+    'under strategy B, both mana lines must pass gate 9')
+print('ok - gate 9: under strategy B, both mana lines pass')
+
 -- With plain numbers, strategy A is at work, and both mana lines pass
 -- gate 9.
 session = world(nil, function(w) w.mana.secret = false end)

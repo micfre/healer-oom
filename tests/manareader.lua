@@ -23,6 +23,13 @@ local function reader()
     return HealerOOM.ManaReader
 end
 
+-- Closes the layout channel of the world: every width comes back as a
+-- secret, so the curve probe cannot work. With the mana secret too,
+-- strategy C is the strategy at work.
+local function closed(w)
+    w.layout.secret = true
+end
+
 -- Strategy A is at work when both numbers pass the secret guard. The
 -- reader tests itself on PLAYER_LOGIN: the strategy is known right after
 -- the login, before the first poll. It reports which strategy is at
@@ -83,40 +90,63 @@ game.mana.current = 2000
 assert(reader().AtLeast(5) == false and reader().AtLeast(1) == true, 'at 2 percent, out of mana but above one percent')
 print('ok - the answers follow the mana')
 
--- Strategy A needs both numbers plain. When either is hidden, absent, or
--- not a number, strategy A is not at work, strategy C takes its place,
--- and no predicate has an answer. The secret still sits in the world,
--- so a reader that touched it would raise here.
+-- Strategy A needs both numbers plain. When either is hidden, absent,
+-- or not a number, strategy A is not at work. Strategy B takes over
+-- when it can: it needs the maximum mana plain and above zero, because
+-- the game makes the fraction from it, and nothing else from the
+-- numbers. Otherwise strategy C takes its place, and no predicate has
+-- an answer. The secret still sits in the world, so a reader that
+-- touched it would raise here. Each row: the case, its setup, and the
+-- strategy at work when the layout channel verifies. With the channel
+-- closed, strategy C is at work in every case.
 local HIDDEN = {
-    { "the mana is secret", function(w) w.mana.secret = true end },
-    { "the maximum is secret", function(w) w.mana.maxSecret = true end },
-    { "the maximum is zero", function(w) w.mana.max = 0 end },
-    { "the mana is not a number", function(w) w.mana.current = "many" end },
-    { "the maximum is not a number", function(w) w.mana.max = "much" end },
-    { "the game has no UnitPower", function(w) w:RemoveApi("UnitPower") end },
-    { "the game has no UnitPowerMax", function(w) w:RemoveApi("UnitPowerMax") end },
+    { "the mana is secret", function(w) w.mana.secret = true end, "B" },
+    { "the maximum is secret", function(w) w.mana.maxSecret = true end, "C" },
+    { "the maximum is zero", function(w) w.mana.max = 0 end, "C" },
+    { "the mana is not a number", function(w) w.mana.current = "many" end, "C" },
+    { "the maximum is not a number", function(w) w.mana.max = "much" end, "C" },
+    { "the game has no UnitPower", function(w) w:RemoveApi("UnitPower") end, "B" },
+    { "the game has no UnitPowerMax", function(w) w:RemoveApi("UnitPowerMax") end, "C" },
 }
 for _, case in ipairs(HIDDEN) do
     local session = world(function(w)
         w.mana.secret = false
+        closed(w)
         case[2](w)
     end)
     local status = reader().Status()
-    assert(status.strategy == "C", 'strategy C must take over when ' .. case[1] .. ', not ' .. tostring(status.strategy))
+    assert(status.strategy == "C", 'with the layout channel closed, strategy C must take over when ' .. case[1] .. ', not ' .. tostring(status.strategy))
     assert(status.verified == false, 'nothing is verified when ' .. case[1])
     assert(reader().AtLeast(26) == nil and reader().AtLeast(5) == nil and reader().AboveZero() == nil,
-        'no predicate may have an answer when ' .. case[1])
+        'no predicate may have an answer when ' .. case[1] .. ' and the channel is closed')
     session:Advance(10)
-    assert(#session.chat.sent == 0, 'no line may go out when ' .. case[1])
+    assert(#session.chat.sent == 0, 'no line may go out when ' .. case[1] .. ' and the channel is closed')
+    session = world(function(w)
+        w.mana.secret = false
+        case[2](w)
+    end)
+    status = reader().Status()
+    assert(status.strategy == case[3], 'with the layout channel open, strategy ' .. case[3] .. ' must be at work when '
+        .. case[1] .. ', not ' .. tostring(status.strategy))
+    if case[3] == "B" then
+        assert(reader().AtLeast(26) == true and reader().AtLeast(5) == true and reader().AboveZero() == true,
+            'under strategy B, the predicates must answer when ' .. case[1])
+        session:Advance(10)
+        assert(#session.chat.sent == 0, 'at half mana under strategy B, no line may go out when ' .. case[1])
+    else
+        assert(reader().AtLeast(26) == nil and reader().AtLeast(5) == nil and reader().AboveZero() == nil,
+            'no predicate may have an answer when ' .. case[1])
+    end
 end
-print('ok - strategy A needs both numbers plain, and answers nothing otherwise')
+print('ok - strategy A needs both numbers plain; otherwise B takes over when it can, and C otherwise')
 
 -- The guard itself may be absent. Without it nothing can be proven
--- plain, so strategy A is out, even when the numbers are plain. Strategy
--- C touches nothing the game may hide: the type and the text of the
--- message, the name, the two globals, and the combat answer. So C is at
--- work as usual, and a failed cast in combat still sends the line. No
--- predicate has an answer.
+-- plain, so strategy A is out, even when the numbers are plain, and
+-- so is strategy B, which cannot read a width without it. Strategy C
+-- touches nothing the game may hide: the type and the text of the
+-- message, the name, the two globals, and the combat answer. So C is
+-- at work as usual, and a failed cast in combat still sends the line.
+-- No predicate has an answer.
 game = world(function(w)
     w.mana.secret = false
     w:RemoveApi("issecretvalue")
@@ -131,8 +161,9 @@ game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
 game:Advance(0.5)
 assert(#game.chat.sent == 1 and game.chat.sent[1].text == "Healer is OOM." and game.chat.sent[1].at == 0.5,
     'without the secret guard, a failed cast in combat must still send the line, at 0.5')
--- The report names the guard as what keeps strategy A out. The detail
--- is written when no strategy works, so the combat question goes too.
+-- The report names the guard as what keeps strategies A and B out. The
+-- detail is written when no strategy works, so the combat question goes
+-- too.
 game = world(function(w)
     w:RemoveApi("issecretvalue")
     w:RemoveApi("InCombatLockdown")
@@ -140,18 +171,22 @@ end)
 status = reader().Status()
 assert(status.strategy == nil and status.detail ~= nil
     and status.detail:find("A: the client has no secret guard", 1, true) ~= nil
+    and status.detail:find("B: the client has no secret guard", 1, true) ~= nil
     and status.detail:find("C: the client has no combat question", 1, true) ~= nil,
-    'without the guard and the combat question, the detail must name both, not "' .. tostring(status.detail) .. '"')
+    'without the guard and the combat question, the detail must name all three, not "' .. tostring(status.detail) .. '"')
 print('ok - without the secret guard, strategy A is out and strategy C works as usual')
 
--- Strategy A never touches a secret number. The mana is secret by
--- default, so the world of every login is the one that must stay quiet:
--- the login, ten seconds of polls, and the questions of the monitor.
-game = world()
+-- With the mana secret and the layout channel closed, strategy C is at
+-- work: no predicate has an answer, and nothing raises. The secret
+-- still sits in the world, so a reader that touched it would fail here:
+-- at the login, over ten seconds of polls, and under the questions of
+-- the monitor.
+game = world(closed)
+assert(reader().Status().strategy == "C", 'with the mana secret and the layout channel closed, strategy C is at work')
 assert(reader().AtLeast(26) == nil and reader().AtLeast(5) == nil and reader().AboveZero() == nil,
-    'with the mana secret, no predicate has an answer')
+    'under strategy C, no predicate has an answer')
 game:Advance(10)
-assert(#game.chat.sent == 0 and #game.printed == 0, 'with the mana secret, nothing goes out and nothing is printed')
+assert(#game.chat.sent == 0 and #game.printed == 0, 'with the mana secret and the channel closed, nothing goes out and nothing is printed')
 
 -- The mana can turn secret while strategy A is at work, as on a realm
 -- that changes its rule. The guard stands before every arithmetic, so
@@ -174,6 +209,55 @@ assert(reader().AtLeast(26) == nil, 'a raising UnitPower answers nothing')
 assert(reader().AtLeast(26) == nil, 'and asks again without harm')
 print('ok - a game function that raises costs the answer and nothing else')
 
+-- Strategy B, the curve probe. On the Forever client the mana is
+-- secret, so the reader asks the game yes-or-no questions: one step
+-- curve per predicate, handed to UnitPowerPercent, and the secret
+-- answer read back through the width of a protected tooltip frame.
+-- The layout channel of the simulation verifies by default. The
+-- reader tests itself on PLAYER_LOGIN, and strategy B is at work right
+-- after the login, before the first poll: it answers both mana lines,
+-- and every predicate answers correctly at its boundary from the
+-- secret mana alone. The reader never touches the secret: a reader
+-- that did arithmetic on it, compared it, or branched on it would
+-- raise here.
+game = world()
+assert(game.mana.secret == true, 'the mana is secret in this world')
+status = reader().Status()
+assert(status.strategy == "B",
+    'with secret mana and a verifying layout channel, strategy B must be the strategy at work, not ' .. tostring(status.strategy))
+assert(status.verified == true, 'strategy B is verified by the probe of its self-test')
+assert(status.state == "strategy B: the curve probe is verified",
+    'the state line of strategy B must say what it sees, not "' .. tostring(status.state) .. '"')
+assert(reader().HasAnswer("LOW_MANA") == true and reader().HasAnswer("OUT_OF_MANA") == true,
+    'under strategy B, both mana lines have an answer')
+for _, row in ipairs(BOUNDARIES) do
+    game.mana.current = row[2]
+    local answer = reader().AtLeast(row[1])
+    assert(answer == row[3], 'at ' .. row[2] .. ' mana, "at or above ' .. row[1] .. ' percent" must answer '
+        .. tostring(row[3]) .. ' under strategy B, not ' .. tostring(answer))
+end
+game.mana.current = 0
+assert(reader().AboveZero() == false, 'no mana at all is not above zero')
+game.mana.current = 1
+assert(reader().AboveZero() == true, 'one point of mana is above zero, at zero percent')
+game.mana.current = 100000
+assert(reader().AboveZero() == true, 'full mana is above zero')
+print('ok - strategy B is at work with secret mana and a verifying layout channel, and every predicate answers at its boundary')
+
+-- The answers follow the mana under strategy B too, and nothing of the
+-- secret leaks: a poll at a low mana sends the line a plain-number
+-- reader would send, and nothing else.
+game.mana.current = 20000
+assert(reader().AtLeast(26) == false and reader().AtLeast(5) == true, 'at 20 percent, low but not out of mana')
+game.mana.current = 40000
+assert(reader().AtLeast(26) == true, 'at 40 percent, the mana is at or above 26 percent again')
+game.mana.current = 2000
+assert(reader().AtLeast(5) == false and reader().AtLeast(1) == true, 'at 2 percent, out of mana but above one percent')
+game:Advance(10)
+assert(#game.chat.sent == 1 and game.chat.sent[1].text == "Healer is OOM." and game.chat.sent[1].at == 0.5,
+    'under strategy B, the group must hear the out-of-mana line at 2 percent once, at 0.5, and nothing else')
+print('ok - the answers follow the mana under strategy B, and the group hears the line')
+
 -- Strategy C, the failed cast. The game fires UI_ERROR_MESSAGE when a
 -- cast fails, with the type of the error and its text. Under strategy C
 -- the reader hears the out-of-mana error, and only that one, and hands
@@ -194,8 +278,8 @@ print('ok - strategy C is used only when strategy A is unavailable')
 -- Strategy C is used only in combat. The reader asks the game whether
 -- the player is in combat at the moment of the message. Out of combat,
 -- the same message is not an answer.
-game = world()
-assert(reader().Status().strategy == "C", 'with the mana secret, strategy C is at work')
+game = world(closed)
+assert(reader().Status().strategy == "C", 'with the mana secret and the layout channel closed, strategy C is at work')
 assert(game:Listens("UI_ERROR_MESSAGE"), 'the reader must listen for UI_ERROR_MESSAGE')
 game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
 assert(reader().TakeFailedCast() == false, 'out of combat, a failed cast is not an answer')
@@ -210,7 +294,7 @@ print('ok - strategy C is used only in combat, read at the moment of the message
 
 -- Strategy C answers at most once in 60 seconds. A failed cast that
 -- comes sooner is not an answer, even when the last one was taken.
-game = world()
+game = world(closed)
 game.player.inCombat = true
 game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
 assert(reader().TakeFailedCast() == true, 'the first failed cast is an answer')
@@ -233,7 +317,7 @@ print('ok - strategy C answers at most once in 60 seconds')
 -- the message to the name of its global string, ERR_OUT_OF_MANA. The
 -- name alone is enough: the number of the type is not the global number
 -- and the text may say anything.
-game = world()
+game = world(closed)
 game.player.inCombat = true
 game.messages.errors[77] = { name = "ERR_OUT_OF_MANA", text = "Not enough mana" }
 game:Fire("UI_ERROR_MESSAGE", 77, "Not enough mana")
@@ -245,7 +329,7 @@ print('ok - strategy C knows the error by the name GetGameMessageInfo gives its 
 
 -- A failed cast for another reason is not an answer. The name decides,
 -- whatever the text says.
-game = world()
+game = world(closed)
 game.player.inCombat = true
 game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_RANGE, ERR_OUT_OF_MANA)
 assert(reader().TakeFailedCast() == false, 'an out-of-range error is not an answer, even with the mana text')
@@ -262,7 +346,10 @@ for _, case in ipairs({
     { "a GetGameMessageInfo that raises", function() GetGameMessageInfo = function() error("not ready") end end },
     { "a type GetGameMessageInfo does not know", function(w) w.messages.errors[15] = nil end },
 }) do
-    local session = world(case[2])
+    local session = world(function(w)
+        closed(w)
+        case[2](w)
+    end)
     session.player.inCombat = true
     session:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
     assert(reader().TakeFailedCast() == true, 'the global text must be the fallback when ' .. case[1])
@@ -274,6 +361,7 @@ print('ok - the global text ERR_OUT_OF_MANA is the fallback for the name')
 -- text can answer. The reader reads the global and holds no number of
 -- its own, so a patch that moves the type moves the answer with it.
 game = world(function(w)
+    closed(w)
     w:RemoveApi("GetGameMessageInfo")
     w:RemoveApi("ERR_OUT_OF_MANA")
 end)
@@ -290,7 +378,7 @@ print('ok - the global number LE_GAME_ERR_OUT_OF_MANA is the last fallback')
 
 -- A payload of the wrong type raises nothing. It is no answer when no
 -- way can read it, and the name needs only the type.
-game = world()
+game = world(closed)
 game.player.inCombat = true
 game:Fire("UI_ERROR_MESSAGE", "fifteen", 42)
 assert(reader().TakeFailedCast() == false, 'a type that is not a number and a text that is not a string are no answer')
@@ -305,7 +393,7 @@ print('ok - strategy C raises nothing on a payload of the wrong type')
 -- has none either, and the zero-mana rule cannot be checked. The state
 -- line says both. Strategy C is verified only by a failed cast: the
 -- path is wired, but nothing proves it until the game says the word.
-game = world()
+game = world(closed)
 local status = reader().Status()
 assert(status.strategy == "C" and status.verified == false, 'strategy C is at work, and not verified before a failed cast')
 assert(status.state == "strategy C: failed casts only; the zero-mana rule does not apply",
@@ -323,8 +411,8 @@ print('ok - strategy C answers the out-of-mana line only, and its state line say
 
 -- Strategy C needs the combat question and one way to know the error. A
 -- build without InCombatLockdown has no strategy C, and with the mana
--- secret no strategy at all: the reader reports no answer, with the
--- reason of each strategy it passed over.
+-- secret and the layout channel closed no strategy at all: the reader
+-- reports no answer, with the reason of each strategy it passed over.
 local WITHOUT = {
     { "no InCombatLockdown", function(w) w:RemoveApi("InCombatLockdown") end },
     { "no way to know the error", function(w)
@@ -334,14 +422,19 @@ local WITHOUT = {
     end },
 }
 for _, case in ipairs(WITHOUT) do
-    local session = world(case[2])
+    local session = world(function(w)
+        closed(w)
+        case[2](w)
+    end)
     local status = reader().Status()
     assert(status.strategy == nil and status.verified == false,
-        'with the mana secret and ' .. case[1] .. ', no strategy is at work')
+        'with the mana secret, the layout channel closed, and ' .. case[1] .. ', no strategy is at work')
     assert(status.state == "no strategy works: the mana cannot be read",
         'the state line must say that the mana cannot be read when ' .. case[1])
     assert(status.detail ~= nil and status.detail:find("A: the mana is hidden", 1, true) ~= nil,
         'the detail must say why strategy A is out when ' .. case[1] .. ', not "' .. tostring(status.detail) .. '"')
+    assert(status.detail ~= nil and status.detail:find("B: a width cannot be read: the width is hidden", 1, true) ~= nil,
+        'the detail must say why strategy B is out when the channel is closed, not "' .. tostring(status.detail) .. '"')
     assert(status.detail ~= nil and status.detail:find("C: ", 1, true) ~= nil,
         'the detail must say why strategy C is out when ' .. case[1] .. ', not "' .. tostring(status.detail) .. '"')
     local has, why = reader().HasAnswer("OUT_OF_MANA")
@@ -361,6 +454,7 @@ print('ok - with no strategy available the reader reports no answer, and says wh
 -- is written when no strategy works, so the combat question goes too.
 game = world(function(w)
     w.mana.secret = false
+    closed(w)
     w:RemoveApi("UnitPower")
     w:RemoveApi("InCombatLockdown")
 end)
@@ -369,6 +463,7 @@ assert(detail ~= nil and detail:find("A: the client has no UnitPower", 1, true) 
     'without UnitPower, the detail must say so, not "' .. tostring(detail) .. '"')
 game = world(function(w)
     w.mana.secret = false
+    closed(w)
     w.mana.max = 0
     w:RemoveApi("InCombatLockdown")
 end)
@@ -379,7 +474,7 @@ print('ok - the detail of the report names what keeps each strategy from working
 
 -- The combat question is read through a type check and a protected call.
 -- A function that raises costs the answer and nothing else.
-game = world()
+game = world(closed)
 game.player.inCombat = true
 InCombatLockdown = function() error("not ready") end
 game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
@@ -389,8 +484,8 @@ assert(reader().TakeFailedCast() == false, 'a raising InCombatLockdown answers n
 -- patch or a realm rule can change what the game hides. It tests on
 -- PLAYER_REGEN_ENABLED and on no other moment: not on a poll, and not
 -- when combat starts.
-game = world()
-assert(reader().Status().strategy == "C", 'with the mana secret at the login, strategy C is at work')
+game = world(closed)
+assert(reader().Status().strategy == "C", 'with the mana secret and the layout channel closed at the login, strategy C is at work')
 assert(game:Listens("PLAYER_REGEN_ENABLED"), 'the reader must listen for PLAYER_REGEN_ENABLED')
 game.mana.secret = false
 game:Advance(10)
@@ -405,9 +500,13 @@ assert(reader().AtLeast(26) == true, 'and the predicates answer again')
 print('ok - the reader tests itself again when the player leaves combat')
 
 -- The other way round: strategy A at work, the mana turns secret, and
--- the test after combat moves to strategy C. Until then the guard holds:
--- the predicates answer nothing and nothing raises.
-game = world(function(w) w.mana.secret = false end)
+-- the test after combat moves on, to the next strategy that works. With
+-- the layout channel closed that is strategy C. Until then the guard
+-- holds: the predicates answer nothing and nothing raises.
+game = world(function(w)
+    w.mana.secret = false
+    closed(w)
+end)
 game.mana.secret = true
 game:Advance(10)
 assert(reader().Status().strategy == "A" and reader().AtLeast(26) == nil,
@@ -437,10 +536,14 @@ assert(reader().Status().strategy == "A" and reader().AtLeast(26) == nil, 'witho
 print('ok - a build without PLAYER_REGEN_ENABLED loads, and the reader keeps its strategy')
 
 -- With no strategy available the reader reports no answer, and the
--- death line still goes out: the addon is never dead. A failed cast is
--- no answer, and nothing raises.
-game = world(function(w) w:RemoveApi("InCombatLockdown") end)
-assert(reader().Status().strategy == nil, 'with the mana secret and no combat question, no strategy is at work')
+-- death line still goes out: the addon is never dead. The mana is
+-- secret, the layout channel is closed, and the client has no combat
+-- question. A failed cast is no answer, and nothing raises.
+game = world(function(w)
+    closed(w)
+    w:RemoveApi("InCombatLockdown")
+end)
+assert(reader().Status().strategy == nil, 'with the mana secret, the channel closed, and no combat question, no strategy is at work')
 game.player.inCombat = true
 game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
 game.player.dead = true
@@ -518,14 +621,16 @@ assert(reads(5) == 20, 'with the switch off, ten polls must ask the two threshol
 print('ok - the exact percent is a binary search that runs only while the page-shown switch is on')
 
 -- Under strategy C no predicate has an answer, so there is no exact
--- percent, and the switch changes nothing. The self-test at the login
--- probed strategy A once through the guard and found the mana hidden;
--- from then on no poll reads the mana, with the page shown or not.
-game = world()
+-- percent, and the switch changes nothing. The mana is secret and the
+-- layout channel is closed. The self-test at the login probed strategy
+-- A once through the guard and found the mana hidden; from then on no
+-- poll reads the mana, with the page shown or not.
+game = world(closed)
 game.player.inCombat = true
 local probing = game.mana.reads
 reader().SetPageShown(true)
 game:Advance(5)
 assert(reader().ExactPercent() == nil, 'under strategy C, there is no exact percent')
-assert(game.mana.reads == probing, 'under strategy C, no poll may read the mana, with the page shown or not')
+assert(game.mana.reads == probing and game.mana.percentReads == 0,
+    'under strategy C, no poll may read the mana, with the page shown or not')
 print('ok - under strategy C there is no exact percent, and no poll reads the mana')
