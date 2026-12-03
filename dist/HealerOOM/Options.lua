@@ -15,14 +15,14 @@
 -- page to its canvas, shows it, hides it when the player leaves the
 -- category, and calls OnRefresh each time it shows the page.
 --
--- The rows. Each row is a frame with a label, one line of note in the
--- normal font, and its controls. From top to bottom: the master switch;
--- the channel drop-down with the name box of a custom channel; the
--- group-type drop-down; the only-in-instance switch; the
--- announce-in-arenas switch; the four announcement rows, each with its
--- switch, its message box, and, for the two mana rows, a slider; the
--- manual announce row with the macro text; the status block; the Reset
--- button and the version.
+-- The rows. Each row is a frame with a label and one line of note in
+-- the normal font. From top to bottom: the master switch; the channel
+-- drop-down with the name box of a custom channel; the group-type
+-- drop-down; the only-in-instance switch; the announce-in-arenas
+-- switch; the four announcement rows, each with its switch, its message
+-- box, and, for the two mana rows, a slider; the manual announce row
+-- with the macro text; the status block; the Reset button and the
+-- version.
 --
 -- The settings. The page shows the saved table and writes every change
 -- through the setters of Core, so a wrong value falls back to its
@@ -42,22 +42,97 @@ ns.Options = Options
 -- The name of the page in the options window.
 local TITLE = "Healer OOM"
 
+-- The layout of the page, in pixels. A row is a frame across the page,
+-- inset from both sides, with the height of its content. The label sits
+-- at the top-left of the row and the note one line under it, the way
+-- the LayerSwap page reads. A check row is one check box, a label, and
+-- one line of note. The rows that carry more keep it under the note.
+local INSET = 16
+local GAP = 8
+local CHECK_ROW = 36
+local BOX_ROW = 62
+local SLIDER_ROW = 86
+local MACRO_ROW = 58
+local STATUS_LINES = 9
+local STATUS_ROW = 18 + STATUS_LINES * 16 + 6
+local TEXT_X = 24
+local NOTE_Y = -18
+
 -- The page, the category its registration answered, and whether the
 -- category is under AddOns.
 local page = nil
 local category = nil
 local registered = false
 
+-- The rows of the page, from top to bottom, each with its frame and
+-- the height of its content.
+local rows = {}
+
+-- Lays the rows out from the top of the page, one under the other, and
+-- tells the scroll frame of the options window how far the content
+-- reaches.
+local function layout()
+    local down = INSET
+    for _, row in ipairs(rows) do
+        local frame = row.frame
+        frame:ClearAllPoints()
+        frame:SetPoint("TOPLEFT", page, "TOPLEFT", INSET, -down)
+        frame:SetPoint("TOPRIGHT", page, "TOPRIGHT", -INSET, -down)
+        frame:SetHeight(row.height)
+        down = down + row.height + GAP
+    end
+    page.contentHeight = down
+end
+
+-- A line of text on a frame, in a font of the client, one line high.
+-- A line bound to the right edge of its frame cannot run past the row.
+local function text(parent, font, x, y, bound)
+    local field = parent:CreateFontString(nil, "OVERLAY", nil)
+    if type(font) == "table" then field:SetFontObject(font) end
+    field:SetJustifyH("LEFT")
+    field:SetWordWrap(false)
+    field:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+    if bound then field:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -TEXT_X, y) end
+    return field
+end
+
+-- Makes one row of the page: a frame of a height, with its label in
+-- the normal font and its note under it.
+local function row(height, label, note)
+    local frame = CreateFrame("Frame", nil, page)
+    local record = { frame = frame, height = height }
+    rows[#rows + 1] = record
+    text(frame, GameFontNormal, TEXT_X, 0, true):SetText(label)
+    text(frame, GameFontHighlight, TEXT_X, NOTE_Y, true):SetText(note)
+    return record
+end
+
 -- Builds the page: a hidden canvas under UIParent, named for the
--- category, with the height of its content for the scroll frame of the
--- options window. The rows come in buildRows, and OnRefresh re-reads
--- the saved table through the getter.
+-- category, with the height of its content for the scroll frame of
+-- the options window. The rows come in the order of the specification,
+-- and OnRefresh re-reads the saved table through the getter.
 local function build()
     page = CreateFrame("Frame", ADDON_NAME .. "Options", UIParent)
     page:Hide()
     page.name = TITLE
     page.contentHeight = 1
     page.OnRefresh = function() end
+
+    row(CHECK_ROW, "Enabled", "The master switch. Every announcement is off when it is off.")
+    row(CHECK_ROW, "Channel", "Where the lines go. Say is not offered: the client wants a key press for it.")
+    row(CHECK_ROW, "Group type",
+        "Party is a party of any size. Full Party is a party of five. Raid is a raid of any size.")
+    row(CHECK_ROW, "Only in an instance", "Announce only in a dungeon or a raid. Open-world groups stay quiet.")
+    row(CHECK_ROW, "Announce in arenas", "Arena lines pass only when this is on. A battleground never gets a line.")
+    row(SLIDER_ROW, "Low mana", "The line goes out when your mana is at or below the threshold.")
+    row(SLIDER_ROW, "Out of mana", "The line goes out when your mana falls below the threshold.")
+    row(BOX_ROW, "Death", "The line goes out once each time you die.")
+    row(BOX_ROW, "Resurrecting",
+        "The line goes out when you start a resurrection on another player. %t becomes the player's name.")
+    row(MACRO_ROW, "Manual announce", "Put this text in a macro to send the out-of-mana line with a key press:")
+    row(STATUS_ROW, "Status", "What the addon does now, and which gate fails. It refreshes while the page is open.")
+    row(CHECK_ROW, "Defaults", "The button asks for a second click, then puts every setting back to its default.")
+    layout()
 end
 
 -- Registers the page. The canvas category is made once: a second

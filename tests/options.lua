@@ -224,3 +224,49 @@ game:Fire("PLAYER_LOGIN")
 assert(HealerOOM.Options.Open() == false and #callsNamed(game, "OpenToCategory") == 0,
     'without the settings API, opening the page must answer false and call nothing')
 print('ok - the page opens on the id of its category, and without the settings API it opens nothing')
+
+-- The rows of the page, from top to bottom, in the order of the
+-- specification: the master switch; the channel; the group type; the
+-- only-in-instance switch; the announce-in-arenas switch; the four
+-- announcement rows, the two mana rows first; the manual announce; the
+-- status block; the Reset button with the version. Each row carries its
+-- label in the normal font and one line of note under it, in the font
+-- the LayerSwap page uses for its notes.
+local ROWS = {
+    { "Enabled", "The master switch. Every announcement is off when it is off." },
+    { "Channel", "Where the lines go. Say is not offered: the client wants a key press for it." },
+    { "Group type", "Party is a party of any size. Full Party is a party of five. Raid is a raid of any size." },
+    { "Only in an instance", "Announce only in a dungeon or a raid. Open-world groups stay quiet." },
+    { "Announce in arenas", "Arena lines pass only when this is on. A battleground never gets a line." },
+    { "Low mana", "The line goes out when your mana is at or below the threshold." },
+    { "Out of mana", "The line goes out when your mana falls below the threshold." },
+    { "Death", "The line goes out once each time you die." },
+    { "Resurrecting", "The line goes out when you start a resurrection on another player. %t becomes the player's name." },
+    { "Manual announce", "Put this text in a macro to send the out-of-mana line with a key press:" },
+    { "Status", "What the addon does now, and which gate fails. It refreshes while the page is open." },
+    { "Defaults", "The button asks for a second click, then puts every setting back to its default." },
+}
+game = world()
+local found = rows()
+assert(#found == #ROWS, 'the page must have ' .. #ROWS .. ' rows, not ' .. #found)
+for index, entry in ipairs(ROWS) do
+    local row = found[index]
+    local lines = controls(row, "FontString")
+    assert(lines[1] and lines[1]:GetText() == entry[1],
+        'row ' .. index .. ' must be labelled "' .. entry[1] .. '", not "' .. tostring(lines[1] and lines[1]:GetText()) .. '"')
+    assert(lines[2] and lines[2]:GetText() == entry[2],
+        'the note under "' .. entry[1] .. '" must say "' .. entry[2] .. '"')
+    assert(lines[1]:GetFontObject() == GameFontNormal, 'the label of "' .. entry[1] .. '" must be in the normal font')
+    assert(lines[2]:GetFontObject() == GameFontHighlight,
+        'the note under "' .. entry[1] .. '" must be in the highlighted font, as the LayerSwap page reads')
+end
+-- Every row sits inside the page, from the top down, and the page tells
+-- the scroll frame of the options window how far its content reaches.
+local height = page().contentHeight
+assert(height >= 12 * 36, 'the content of the page must reach below twelve rows, not ' .. tostring(height))
+for _, row in ipairs(found) do
+    assert(row.parent == page(), 'every row must be a child of the page')
+    assert(#row.points == 2 and row.points[1][1] == "TOPLEFT" and row.points[2][1] == "TOPRIGHT",
+        'a row must be anchored to the left and the right of the page')
+end
+print('ok - the rows appear in the order of the specification, each with its label and its note')

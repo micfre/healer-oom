@@ -36,9 +36,10 @@ globals = {
     "GetGameMessageInfo",
     "ERR_OUT_OF_MANA",
     "LE_GAME_ERR_OUT_OF_MANA",
-    -- The options page: the settings API, the parent of its canvas, the
-    -- fonts of its rows, and the version of the manifest.
+    -- The options page: the settings API, the parent of its canvas, and
+    -- the fonts of its rows.
     "Settings",
     "UIParent",
-    -- "GameFontNormal", "GameFontHighlight", "GameFontNormalLarge",
+    "GameFontNormal",
+    "GameFontHighlight",
 }
