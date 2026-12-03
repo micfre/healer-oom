@@ -101,15 +101,15 @@ assert(sent[2].text == "Healer is OOM." and sent[2].at == 3.5,
 print('ok - at least three seconds pass between any two lines')
 
 -- A waiting line is dropped when it waited longer than three seconds.
--- Two lines are raised together: the death line goes first, the low mana
--- line waits behind it, and on the poll at 3.5 it has waited 3.5 seconds.
--- It is dropped, and it never comes.
+-- Two mana lines are raised together: the out-of-mana line goes first,
+-- the low mana line waits behind it, and on the poll at 3.5 it has
+-- waited 3.5 seconds. It is dropped, and it never comes.
 game = world()
 raise("LOW_MANA", "Healer is low mana.")
-raise("DEATH", "Healer has died.")
+raise("OUT_OF_MANA", "Healer is OOM.")
 game:Advance(10)
 sent = game.chat.sent
-assert(#sent == 1 and sent[1].text == "Healer has died.", 'a line that waited longer than three seconds must never go out')
+assert(#sent == 1 and sent[1].text == "Healer is OOM.", 'a line that waited longer than three seconds must never go out')
 local dropped = lastDrop()
 assert(dropped ~= nil and dropped.kind == "LOW_MANA" and dropped.reason == "it waited longer than three seconds",
     'the drop of the old line must be recorded with its reason')
@@ -141,8 +141,10 @@ print('ok - a waiting line is dropped when it is no longer true')
 
 -- Priority when several lines wait: death first, then out of mana, then
 -- resurrecting, then low mana. Each row is one pair, written with the
--- lower priority first so that the order of raising decides nothing.
--- Both lines of a pair wait for the same turn, at 3.5. The one with the
+-- lower priority first so that the order of raising decides nothing. A
+-- pair with the death line raises it first, because a death line that
+-- arrives later clears the other line, as the death suite shows. Both
+-- lines of a pair wait for the same turn, at 3.5. The one with the
 -- higher priority goes out, and the other is too old on the next poll.
 local TEXT = {
     DEATH = "Healer has died.",
@@ -162,8 +164,13 @@ for _, pair in ipairs(PAIRS) do
     local game = world()
     raise("DEATH", TEXT.DEATH)
     game:Advance(0.5)
-    raise(pair[1], TEXT[pair[1]])
-    raise(pair[2], TEXT[pair[2]])
+    if pair[2] == "DEATH" then
+        raise("DEATH", TEXT.DEATH)
+        raise(pair[1], TEXT[pair[1]])
+    else
+        raise(pair[1], TEXT[pair[1]])
+        raise(pair[2], TEXT[pair[2]])
+    end
     game:Advance(3.0)
     local sent = game.chat.sent
     assert(#sent == 2 and sent[2].text == TEXT[pair[3]] and sent[2].at == 3.5,

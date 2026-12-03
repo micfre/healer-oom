@@ -116,3 +116,40 @@ game:Advance(0.5)
 assert(game.chat.sent[1].type == "CHANNEL" and game.chat.sent[1].target == "healercd",
     'the death line must go to the custom channel, by name')
 print('ok - the death line is the saved message, and it goes to the configured channel')
+
+-- While the player is dead, no other line is sent, and the waiting lines
+-- are cleared. The monitors of the mana and the resurrection lines come
+-- with later tickets, so the suite raises their lines the way those
+-- monitors will, through the request interface of the Announcer.
+local game = world()
+HealerOOM.Announcer.Request("OUT_OF_MANA", "Healer is OOM.")
+game:Advance(0.5)
+HealerOOM.Announcer.Request("LOW_MANA", "Healer is low mana.")
+assert(#game.chat.sent == 1, 'the low mana line waits for its turn behind the out-of-mana line')
+die(game)
+local dropped = HealerOOM.Announcer.LastDrop()
+assert(dropped ~= nil and dropped.kind == "LOW_MANA" and dropped.reason == "you are dead",
+    'the death must clear the waiting line at once, with its reason')
+game:Advance(10)
+local sent = game.chat.sent
+assert(#sent == 2 and sent[1].text == "Healer is OOM." and sent[2].text == "Healer has died.",
+    'while the player is dead, only the death line may go out')
+assert(sent[2].at == 3.5, 'the death line must wait for its turn, three seconds after the out-of-mana line')
+
+-- A line raised while the player is dead is dropped on the next poll,
+-- with its reason, and never sent.
+HealerOOM.Announcer.Request("RESURRECT", "Resurrecting %t.")
+game:Advance(0.5)
+dropped = HealerOOM.Announcer.LastDrop()
+assert(dropped.kind == "RESURRECT" and dropped.reason == "you are dead",
+    'a line raised while the player is dead must be dropped with its reason')
+game:Advance(10)
+assert(#game.chat.sent == 2, 'no other line may go out while the player lies dead')
+
+-- Once the player is alive again, the other lines go out again.
+revive(game)
+HealerOOM.Announcer.Request("RESURRECT", "Resurrecting %t.")
+game:Advance(0.5)
+assert(game.chat.sent[3] ~= nil and game.chat.sent[3].text == "Resurrecting %t.",
+    'after the player is alive again, the other lines go out again')
+print('ok - while the player is dead, no other line goes out, and the waiting lines are cleared')

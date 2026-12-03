@@ -343,3 +343,27 @@ for _, entry in ipairs(types) do
     assert(answer().instanceType == entry[1], 'the answer must show the instance type ' .. entry[1])
 end
 print('ok - the answer carries the instance type')
+
+-- Gate 7: the player is alive, except for the death line. The DeathMonitor
+-- knows whether the player is dead, from the events of the game.
+local session = world()
+session:Fire("PLAYER_DEAD")
+for _, entry in ipairs(KINDS) do
+    local result = HealerOOM.Context.Evaluate(entry[1])
+    if entry[1] == "DEATH" then
+        assert(result.gates[7].ok == true, 'the death line must pass the alive gate while the player is dead')
+    else
+        assert(result.gates[7].ok == false and result.firstFailing == 7 and result.reason == "you are dead",
+            'the ' .. entry[5] .. ' line must fail gate 7 while the player is dead')
+    end
+end
+session:Fire("PLAYER_ALIVE")
+local result = HealerOOM.Context.Evaluate("RESURRECT")
+assert(result.gates[7].ok == true and result.allowed == true,
+    'once the player is alive again, the other lines pass gate 7')
+session:Fire("PLAYER_DEAD")
+session:Fire("PLAYER_ALIVE")
+session:Fire("PLAYER_UNGHOST")
+assert(HealerOOM.Context.Evaluate("RESURRECT").gates[7].ok == true,
+    'a ghost who comes back is alive again, and the other lines pass gate 7')
+print('ok - gate 7: every line but the death line fails while the player is dead')

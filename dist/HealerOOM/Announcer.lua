@@ -12,7 +12,9 @@
 --              nil means that it stays true
 --
 -- The Announcer holds one waiting request per announcement kind. A
--- request for a kind that already waits replaces it.
+-- request for a kind that already waits replaces it. The death line is
+-- first among equals: when it arrives, it clears every other waiting
+-- line, because no other line goes out while the player is dead.
 --
 -- The poll. Core hands the Announcer every tick, and on each tick the
 -- Announcer, in this order:
@@ -61,11 +63,17 @@ local function drop(request, reason)
 end
 
 -- Takes a request. A request without a kind the addon knows, or without
--- text, is not taken.
+-- text, is not taken. The death line clears every other waiting line
+-- with the reason: while the player is dead, no other line goes out.
 function Announcer.Request(kind, text, stillTrue)
     if ns.ANNOUNCEMENTS[kind] == nil then return false end
     if type(text) ~= "string" or text == "" then return false end
     waiting[kind] = { kind = kind, text = text, stillTrue = stillTrue, at = GetTime() }
+    if kind == "DEATH" then
+        for _, other in pairs(waiting) do
+            if other.kind ~= "DEATH" then drop(other, "you are dead") end
+        end
+    end
     return true
 end
 

@@ -155,6 +155,16 @@ local function gateOnlyInInstance(_, facts)
     return true
 end
 
+-- Gate 7. The player is alive, except for the death line. The
+-- DeathMonitor knows whether the player is dead, from the events of the
+-- game.
+local function gateAlive(announcement)
+    if announcement.kind == "DEATH" then return true end
+    local monitor = ns.DeathMonitor
+    if monitor ~= nil and monitor.IsDead() then return false, "you are dead" end
+    return true
+end
+
 -- The instance of the moment: whether the player is in one and of which
 -- type, from IsInInstance, and whether C_PvP names a battleground or an
 -- arena. Either source can answer on its own.
@@ -181,6 +191,7 @@ local GATES = {
     { name = "role", check = gateRole },
     { name = "battleground and arena", check = gateInstance },
     { name = "only in instance", check = gateOnlyInInstance },
+    { name = "alive", check = gateAlive },
 }
 
 -- The channel of the settings, and whether it can be used now. Party
