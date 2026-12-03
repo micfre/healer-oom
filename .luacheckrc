@@ -1,4 +1,4 @@
--- Luacheck configuration for the addon code in dist/HealerOOM. The addon
+-- Luacheck configuration for the addon code in HealerOOM/. The addon
 -- runs inside the game client, and the client provides the services below
 -- as global variables. A global that this list does not name is an
 -- accident: luacheck reports it and the build fails. When new addon code
@@ -9,11 +9,11 @@ globals = {
     -- The addon namespace and its account-wide saved table.
     "HealerOOM",
     "HealerOOMDB",
-    -- The slash-command registration of the client, for /oom and
-    -- /healeroom. No file uses it yet.
+    -- The slash-command registration of the client: one key, OOM, with
+    -- the two names /oom and /healeroom. No file uses it yet.
     "SlashCmdList",
     "SLASH_OOM1",
-    "SLASH_HEALEROOM1",
+    "SLASH_OOM2",
     -- Game services that the addon reads.
     "CreateFrame",
 }

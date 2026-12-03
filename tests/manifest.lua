@@ -3,8 +3,10 @@
 -- order, so these assertions read the manifest text and the folder it
 -- ships in. No game service is needed for that.
 
-local ADDON_DIR = "dist/HealerOOM"
-local MANIFEST = ADDON_DIR .. "/HealerOOM.toc"
+-- The addon folder and its manifest, as the shared loader sees them.
+local loader = dofile('tests/addon.lua')
+local ADDON_DIR = loader.ADDON_DIR
+local MANIFEST = loader.MANIFEST
 
 -- The directives the specification fixes, with their exact values. A
 -- change to the manifest changes this table and nothing else here.

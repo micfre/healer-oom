@@ -10,10 +10,8 @@ prior_art/
 .env.*
 !.env.example
 
-# Generated artifacts. The addon source itself is tracked under
-# dist/HealerOOM, so ignore only the other content of dist/.
-/dist/*
-!/dist/HealerOOM/
+# Generated artifacts. The addon source itself is tracked at the root,
+# in HealerOOM/, and has no build step.
 /build/
 *.zip
 
