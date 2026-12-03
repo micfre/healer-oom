@@ -5,13 +5,16 @@
 -- clock comes first because recorders stamp their lines with its time,
 -- the secret service comes before the frames whose widths may be
 -- secret, the frames come before the events that register on them, and
--- the casts come after the units whose records they read. The options
+-- the casts come after the units whose records they read. The layout
+-- engine comes after the frames whose width it computes, and the options
 -- service layers the widgets of the page on the frames, so it comes
--- after them.
+-- after them. The curves come after the chat service, which owns the
+-- Enum table that names their type.
 return {
     "clock",
     "secret",
     "ui",
+    "layout",
     "options",
     "events",
     "unit",
@@ -20,6 +23,7 @@ return {
     "instance",
     "messages",
     "chat",
+    "curve",
     "slash",
     "metadata",
     "api",

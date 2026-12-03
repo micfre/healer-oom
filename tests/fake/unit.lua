@@ -25,6 +25,9 @@
 --   reads      How often the game was asked for the player's mana, by
 --              UnitPower("player", 0). The simulation counts, so a suite
 --              can prove how many predicates the addon asked for.
+--   percentReads  How often the game was asked for the mana in percent,
+--              by UnitPowerPercent("player", 0), with or without a curve.
+--              Under strategy B a predicate is one such ask.
 return function(world)
     local function record(token)
         return {
@@ -51,7 +54,7 @@ return function(world)
     world.target.exists = false
     world.target.name = "Target"
 
-    world.mana = { secret = true, maxSecret = false, hasMana = true, current = 50000, max = 100000, reads = 0 }
+    world.mana = { secret = true, maxSecret = false, hasMana = true, current = 50000, max = 100000, reads = 0, percentReads = 0 }
 
     local function unit(token)
         local found = world.units[token]
@@ -144,16 +147,17 @@ return function(world)
     end
 
     -- UnitPowerPercent(unit, powerType, unmodified, curve) answers the
-    -- mana in percent, and a secret percent whenever the mana is secret.
-    -- A curve turns it into a predicate; the curve fake comes with the
-    -- ticket that builds the curve probe.
+    -- mana in percent. A curve takes the percent as a fraction from 0
+    -- to 1 and answers in its place: the game evaluated the curve on
+    -- the mana, so the answer is a secret whenever the mana is. The
+    -- curve fake makes the curves.
     function UnitPowerPercent(token, powerType, unmodified, curve)
-        assert(curve == nil, "UnitPowerPercent with a curve needs the curve fake")
-        if isPlayerMana(token, powerType) then
-            local value = world.mana.current / world.mana.max * 100
-            if world.mana.secret then return world.secret:Wrap(value) end
-            return value
-        end
-        return 0
+        if not isPlayerMana(token, powerType) then return 0 end
+        world.mana.percentReads = world.mana.percentReads + 1
+        local fraction = world.mana.current / world.mana.max
+        local value = fraction * 100
+        if curve ~= nil then value = curve:Evaluate(fraction) end
+        if world.mana.secret then return world.secret:Wrap(value) end
+        return value
     end
 end

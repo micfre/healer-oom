@@ -134,14 +134,15 @@ print("ok - only the Announcer mentions the chat-send API")
 
 -- The ManaReader is the only module that asks the game for the mana or
 -- listens for a failed cast. The mana comes back as a secret value, and
--- the reader is where every value goes through the guard. Every file is
--- scanned for the names of those services, comments included, so a read
--- cannot slip into another module. UnitPowerPercent is on the list for
--- the curve probe of a later ticket, which takes its place in the
--- reader.
+-- the reader is where every value goes through the guard. The curve
+-- probe runs there too: it is the only module that makes a curve and
+-- the only one that pads a tooltip. Every file is scanned for the
+-- names of those services, comments included, so a read cannot slip
+-- into another module.
 local READER_APIS = {
     "UnitPower", "UnitPowerMax", "UnitPowerPercent",
     "GetGameMessageInfo", "UI_ERROR_MESSAGE", "InCombatLockdown",
+    "C_CurveUtil", "SetPadding",
 }
 for _, api in ipairs(READER_APIS) do
     for _, file in ipairs(listed) do

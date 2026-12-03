@@ -20,6 +20,13 @@ local function world(saved, setup)
     return game
 end
 
+-- Closes the layout channel of the world: every width comes back as a
+-- secret, so the curve probe of the mana reader cannot work. With the
+-- mana secret too, strategy C is the strategy at work.
+local function closed(w)
+    w.layout.secret = true
+end
+
 -- The answer of Context for the death line, or for another announcement.
 local function answer(kind)
     return HealerOOM.Context.Evaluate(kind or "DEATH")
@@ -470,9 +477,10 @@ print('ok - gate 8: a missing lockdown check or restriction API fails the gate w
 -- that can fail does fail for the out-of-mana line, and fixes one gate at
 -- a time, from the first to the last. After each fix, the gates from the
 -- next one on still fail, and the next one is reported. The mana is
--- secret in the walk, so strategy C is at work, and gate 9 passes for
--- the out-of-mana line: it never fails in the walk.
-session = ADDON()
+-- secret in the walk and the layout channel is closed, so strategy C is
+-- at work, and gate 9 passes for the out-of-mana line: it never fails
+-- in the walk.
+session = ADDON(closed)
 session.player.role = "TANK"
 session.group:SetSolo()
 session.instance:Enter("pvp", "Warsong Gulch")
@@ -506,7 +514,8 @@ session.chat:Join("healercd")
 print('ok - every gate fails in the order of the specification, and the first failing gate is the one reported')
 
 -- Gate 9 asks the mana reader whether it has an answer for the line. In
--- the world of the walk the mana is secret, so strategy C is at work.
+-- the world of the walk the mana is secret and the layout channel is
+-- closed, so strategy C is at work.
 -- It answers the out-of-mana line, and gate 9 passes: every gate passes
 -- for that line here. It does not answer the low mana line, and gate 9
 -- fails for that line with the reason. A line that is not a mana line
@@ -523,6 +532,14 @@ assert(HealerOOM.Context.Evaluate("RESURRECT").allowed == true and HealerOOM.Con
     'every line that is not the low mana line passes every gate in the world of the walk at the end')
 print('ok - gate 9: under strategy C, the out-of-mana line passes and the low mana line fails')
 
+-- With the mana secret and the layout channel open, strategy B is at
+-- work, and both mana lines pass gate 9.
+session = world()
+assert(HealerOOM.Context.Evaluate("LOW_MANA").gates[9].ok == true
+    and HealerOOM.Context.Evaluate("OUT_OF_MANA").gates[9].ok == true,
+    'under strategy B, both mana lines must pass gate 9')
+print('ok - gate 9: under strategy B, both mana lines pass')
+
 -- With plain numbers, strategy A is at work, and both mana lines pass
 -- gate 9.
 session = world(nil, function(w) w.mana.secret = false end)
@@ -532,9 +549,13 @@ assert(HealerOOM.Context.Evaluate("LOW_MANA").gates[9].ok == true
 print('ok - gate 9: under strategy A, both mana lines pass')
 
 -- With no strategy at work, no mana line has an answer, and gate 9
--- fails for both with the reason. The death and the resurrecting lines
--- still pass every gate: the addon is never dead.
-session = world(nil, function(w) w:RemoveApi("InCombatLockdown") end)
+-- fails for both with the reason. The mana is secret, the layout channel
+-- is closed, and the client has no combat question. The death and the
+-- resurrecting lines still pass every gate: the addon is never dead.
+session = world(nil, function(w)
+    closed(w)
+    w:RemoveApi("InCombatLockdown")
+end)
 for _, entry in ipairs(KINDS) do
     local result = HealerOOM.Context.Evaluate(entry[1])
     if entry[1] == "LOW_MANA" or entry[1] == "OUT_OF_MANA" then

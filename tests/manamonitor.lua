@@ -30,9 +30,22 @@ local function world(saved, setup)
     return game
 end
 
+-- Closes the layout channel of the world: every width comes back as a
+-- secret, so the curve probe cannot work. With the mana secret too,
+-- strategy C is the strategy at work.
+local function closed(w)
+    w.layout.secret = true
+end
+
 -- Sets the mana to a whole number of percent.
 local function mana(game, percent)
     game.mana.current = percent * 1000
+end
+
+-- The strategy of the mana reader at work in the session, the way the
+-- status block reads it.
+local function strategyAtWork()
+    return HealerOOM.ManaReader.Status().strategy
 end
 
 local LOW, OOM = "Healer is low mana.", "Healer is OOM."
@@ -374,9 +387,11 @@ print('ok - the lines are the saved messages, and they go to the configured chan
 -- gate 9. The monitor raises nothing then, because no predicate answers.
 -- A mana line that reaches the Announcer all the same, as the manual
 -- announce can, is dropped on its poll with the reason of the gate. The
--- death line still goes out.
+-- death line still goes out. The mana is secret, the layout channel is
+-- closed, and the client has no combat question: no strategy works.
 game = world(nil, function(w)
     w.mana.secret = true
+    closed(w)
     w:RemoveApi("InCombatLockdown")
 end)
 mana(game, 20)
@@ -397,7 +412,10 @@ assert(#game.chat.sent == 1 and game.chat.sent[1].text == "Healer has died." and
     'and the death line still goes out, at 3.0')
 -- Under strategy C the out-of-mana line has an answer and the low mana
 -- line has none.
-game = world(nil, function(w) w.mana.secret = true end)
+game = world(nil, function(w)
+    w.mana.secret = true
+    closed(w)
+end)
 HealerOOM.Announcer.Request("LOW_MANA", LOW)
 game:Advance(0.5)
 dropped = HealerOOM.Announcer.LastDrop()
@@ -457,12 +475,16 @@ assert(game.mana.reads - before == 5, 'the crossing poll must ask five reads, no
 print('ok - a poll asks only for the predicates it needs')
 
 -- Under strategy C the group hears "Healer is OOM." after a failed cast,
--- on the poll after the message, and only in combat. The mana is secret,
--- so the knobs of the mana mean nothing here: no low mana line ever
--- comes, and the zero-mana rule cannot be checked. The monitor raises the
--- line once per heard cast, and the reader hears one cast in sixty
--- seconds, so that is the rhythm of the lines.
-game = world(nil, function(w) w.mana.secret = true end)
+-- on the poll after the message, and only in combat. The mana is secret
+-- and the layout channel is closed, so the knobs of the mana mean
+-- nothing here: no low mana line ever comes, and the zero-mana rule
+-- cannot be checked. The monitor raises the line once per heard cast,
+-- and the reader hears one cast in sixty seconds, so that is the rhythm
+-- of the lines.
+game = world(nil, function(w)
+    w.mana.secret = true
+    closed(w)
+end)
 game.player.inCombat = true
 game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
 assert(#game.chat.sent == 0, 'the line must wait for the poll')
@@ -493,7 +515,10 @@ print('ok - under strategy C a failed cast in combat sends "Healer is OOM." on t
 -- for the three seconds between two lines and goes out at the
 -- three-second mark. Nothing is dropped: the limit of the Announcer on a
 -- waiting line, three seconds, is what handles staleness.
-game = world(nil, function(w) w.mana.secret = true end)
+game = world(nil, function(w)
+    w.mana.secret = true
+    closed(w)
+end)
 game.player.inCombat = true
 HealerOOM.Announcer.Request("RESURRECT", "Resurrecting %t.")
 game:Advance(0.5)
@@ -508,6 +533,28 @@ assert(#sent == 2 and sent[2].text == OOM and sent[2].at == 3.5,
 game:Advance(10)
 assert(#game.chat.sent == 2 and HealerOOM.Announcer.LastDrop() == nil, 'and once is once')
 print('ok - under strategy C the line from a failed cast waits its turn and goes out at the 3-second mark')
+
+-- Under strategy B the curve probe answers the predicates, and the lines
+-- follow the mana as under strategy A. The mana is secret and the layout
+-- channel is open. The simulation counts the asks for the mana in
+-- percent, and under strategy B a predicate is one ask. The poll that
+-- crosses the low-mana threshold asks three for the monitor and two for
+-- the check of the line, and a poll after it asks two.
+game = world(nil, function(w) w.mana.secret = true end)
+assert(strategyAtWork() == "B", 'with the mana secret and the layout channel open, strategy B must answer the monitor')
+mana(game, 20)
+local asks = game.mana.percentReads
+game:Advance(0.5)
+sent = game.chat.sent
+assert(#sent == 1 and sent[1].text == LOW and sent[1].at == 0.5,
+    'under strategy B at 20 percent, the group must hear "Healer is low mana." on the first poll, at 0.5')
+assert(game.mana.percentReads - asks == 5,
+    'under strategy B, the crossing poll must ask five predicates, not ' .. (game.mana.percentReads - asks))
+asks = game.mana.percentReads
+game:Advance(0.5)
+assert(game.mana.percentReads - asks == 2, 'and the poll after it must ask two, the re-arm point and the other threshold')
+assert(#game.chat.sent == 1, 'and once is once under strategy B too')
+print('ok - under strategy B the curve probe answers the monitor, and a poll asks only the predicates it needs')
 
 -- The sweep over every session of the suite: no line went to Say or to
 -- any chat type but the three channels, no addon message went out, and

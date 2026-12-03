@@ -28,10 +28,10 @@ Luacheck does **not** enforce the Lua 5.1 syntax. It accepts `//`, bitwise opera
 | Suite | What it covers |
 | --- | --- |
 | `runtime.lua` | The entry point: the addon table, the defaults after a fresh login, the fallback to the default for a wrong saved value, the setters, the account-wide table, the quiet load, and the poll timer. |
-| `simulation.lua` | The headless game simulation itself: secrets, the clock, frames, the event furnace, the chat recorder, the group, the instance, the game messages, the cast in progress, the absent APIs, slash commands, add-on metadata, the count of the reads of the mana, the settings spy, the show and hide scripts, and the widgets of the options page. A failure here is a failure of the simulation, not of the addon. |
+| `simulation.lua` | The headless game simulation itself: secrets, the clock, frames, the layout engine, the curves, the event furnace, the chat recorder, the group, the instance, the game messages, the cast in progress, the absent APIs, slash commands, add-on metadata, the count of the reads of the mana, the settings spy, the show and hide scripts, and the widgets of the options page. A failure here is a failure of the simulation, not of the addon. |
 | `context.lua` | The gates: every gate in the order of the specification, the first failing gate, the three group types as exact matches, the role as the only healer test, the battleground and arena rules, the only-in-instance option, the channel, the lockdown, the alive gate, and gate 9 with and without an answer from the mana reader. |
-| `manareader.lua` | The mana reader: strategy A when the numbers pass the guard, every predicate at its boundary, strategy C by name, by text, and by number, only in combat, once in 60 seconds, the re-test after combat, the state line and the answer for gate 9, the exact percent while the page-shown switch is on, and that no path touches a secret number. |
-| `manamonitor.lua` | The mana lines: low mana at or below the threshold and above zero, out of mana below its threshold and above zero, nothing at exactly zero, the double crossing, the re-arm at the threshold plus ten, the same line at most once in 30 seconds, three seconds between any two lines, the drop of a waiting line, combat, gate 9, how many predicates a poll asks, and the line from a failed cast under strategy C. |
+| `manareader.lua` | The mana reader: strategy A when the numbers pass the guard, every predicate at its boundary, strategy B through the curve probe when the layout channel verifies, strategy C by name, by text, and by number, only in combat, once in 60 seconds, the re-test after combat, the state line and the answer for gate 9, the exact percent while the page-shown switch is on, and that no path touches a secret number. |
+| `manamonitor.lua` | The mana lines: low mana at or below the threshold and above zero, out of mana below its threshold and above zero, nothing at exactly zero, the double crossing, the re-arm at the threshold plus ten, the same line at most once in 30 seconds, three seconds between any two lines, the drop of a waiting line, combat, gate 9, how many predicates a poll asks, the line from a failed cast under strategy C, and the curve probe under strategy B. |
 | `announcer.lua` | The queue and the send: the routing to Party, Raid, and a custom channel, the three-second spacing, the drop of a line that is too old or no longer true, with the reason its check names, the drop with a reason on an unavailable channel, under lockdown, with the restriction state above zero, and on a refused send, the priority by pairs and with all four lines waiting, the call-back on send, the repeat gap of a mana line, and that Say is never used. |
 | `death.lua` | The death line: once per death, again after the player is alive, the suppression and the clearing of the other lines while dead, and no line when any gate fails. |
 | `resurrecting.lua` | The resurrecting line: the record at cast sent and the line at cast start within two seconds, the spell ID list and the name fallback, the target change after the cast sent, the hidden recipient with the dead player who is the target or "a group member", the self-resurrect that is not on the list, the end of a cast that sends no correction, the waiting line dropped when its cast ends inside the wait, a line for every cast start, `%t` at every occurrence and in no other message, and the cast events of another unit. |
@@ -170,10 +170,15 @@ Each knob is a field of `game`. Set it, then fire the event or advance the clock
 | `maxSecret` | `false` | The maximum comes out as a secret. On Forever the maximum of the player is normally plain. |
 | `hasMana` | `true` | `UnitHasPowerType("player", 0)` |
 | `reads` | `0` | How often the addon asked for the player's mana, by `UnitPower("player", 0)`. Read it before and after a window of polls to prove how many predicates the addon asked for. |
+| `percentReads` | `0` | How often the addon asked for the mana in percent, by `UnitPowerPercent("player", 0)`, with or without a curve. Under strategy B a predicate is one such ask. |
 
-`UnitPowerPercent("player", 0)` answers the mana in percent, secret when the mana is secret. A curve as the fourth argument needs the curve fake of the curve-probe ticket.
+`UnitPowerPercent("player", 0)` answers the mana in percent, secret when the mana is secret. A curve as the fourth argument takes the percent as a fraction from 0 to 1 and answers in its place, secret as well: the game evaluated the curve on the mana. `C_CurveUtil` and `Enum.LuaCurveType` come from the curve fake, in `tests/fake/curve.lua`. A step curve snaps: an input answers the value of the last point at or left of it, so a point is the boundary of its two values. Addon code may not hand a secret to a curve, so `SetType`, `AddPoint`, and `Evaluate` raise on a secret argument. `game.curves.made` counts the curves made, and `game.curves.all` lists them, so a suite can prove one curve per predicate.
 
-The mana reader tests itself on `PLAYER_LOGIN`, so a scenario that needs strategy A sets `secret` to `false` before the login, in the setup function of the session. A secret mana is the default, and under it strategy C is at work.
+The mana reader tests itself on `PLAYER_LOGIN`, so a scenario that needs strategy A sets `secret` to `false` before the login, in the setup function of the session. A secret mana is the default. Under it strategy B is at work when the layout channel answers plain widths, which is the default of the simulation. Strategy C is at work when the channel is closed:
+
+```lua
+local game = dofile('tests/addon.lua')(function(world) world.layout.secret = true end)
+```
 
 **The player, the target, and other units** (`game.player`, `game.target`, `game.units.<token>`, in `tests/fake/unit.lua`)
 
@@ -280,7 +285,21 @@ tip:Show()                         -- a hidden frame has no layout
 tip:GetWidth()                     -- the width the layout engine computes
 ```
 
-The layout engine computes the width of a frame from the text of its font strings and its padding. `game.layout.Width(frame)` is the function, and a suite may replace it. `game.layout.charWidth` is the width of a character. `game.layout.secret = true` makes every computed width a secret, which is how the client closes the curve probe. A frame with `SetWidth` answers that width. A hidden frame without a width of its own answers `0`.
+The layout engine is its own fake, in `tests/fake/layout.lua`. It computes the width of a frame from the text of its font strings and its padding. `game.layout.Width(frame)` is the function, and a suite may replace it. `game.layout.charWidth` is the width of a character. `game.layout.secret = true` makes every width a secret, which is how the client closes the layout channel: the curve probe of the mana reader cannot work then. A frame with `SetWidth` answers that width. A hidden frame without a width of its own answers `0`.
+
+| Knob | Default | Meaning |
+| --- | --- | --- |
+| `game.layout.charWidth` | `7` | The width of a character of every text. `0` makes every text as wide as no text, so the widths of two texts cannot be told apart. |
+| `game.layout.secret` | `false` | Every width comes back as a secret. The client closed the layout channel. |
+| `game.layout.keepText` | `{}` | The names of frames whose font strings keep their text when a secret text is written to them. The write raises nothing and does not take. A plain text is written as usual. |
+| `game.layout.skew` | `{}` | How far off the computed width of a frame is, by frame name. A font that only that frame uses would do that. |
+
+The mana reader makes two protected tooltips. `HealerOOMManaAnswer` carries the reading of the curve probe, and `HealerOOMManaEcho` acknowledges it. A suite that needs a fault on one of them names it in a knob:
+
+```lua
+game.layout.keepText.HealerOOMManaAnswer = true   -- the frame keeps the marker
+game.layout.skew.HealerOOMManaEcho = 3            -- the echo answers a width that is 3 off
+```
 
 A frame that took a secret has `HasSecretValues() == true`, and `SetToDefaults()` clears it.
 
@@ -337,7 +356,7 @@ The player sees a line in the chat, a printed line, or the page. A few answers o
 | `HealerOOM.Announcer.Request(kind, text, stillTrue, onSent)` | Raises a line the way a monitor does: the kind, the line, a function that answers whether the line is still true, and a function to call when the line went out. The last two are optional. The check answers `true` while the line is true. It answers `false` when the line is no longer true, and it may name the reason as its second value. The Announcer keeps that reason for the dropped line, and without one the reason is "it is no longer true". It answers whether the request was taken. A suite calls it when it needs a waiting line of a kind whose monitor does not raise one. |
 | `HealerOOM.Announcer.Send(text, kind)` | Sends one line the way the manual announce will. The kind is optional, and a send that names it starts the 30-second repeat gap of that line. |
 | `HealerOOM.Announcer.LastDrop()` | The last dropped line: `{ kind, text, reason, at }`, or `nil` when nothing was dropped. The status block and the status command read it. |
-| `HealerOOM.ManaReader.Status()` | What the reader found when it last tested itself: `{ strategy, verified, state, detail }`. The strategy is `"A"`, `"C"`, or `nil` when none works. The state line is one short sentence for the status block and the probe command. The detail says why each strategy is out when none works, and is `nil` otherwise. |
+| `HealerOOM.ManaReader.Status()` | What the reader found when it last tested itself: `{ strategy, verified, state, detail }`. The strategy is `"A"`, `"B"`, `"C"`, or `nil` when none works. The state line is one short sentence for the status block and the probe command. The detail says why each strategy is out when none works, and is `nil` otherwise. |
 | `HealerOOM.ManaReader.HasAnswer(kind)` | Gate 9 for one line: `true`, or `false` and the reason. |
 | `HealerOOM.ManaReader.AtLeast(percent)` | Is the mana at or above a whole percent? `true`, `false`, or `nil` when the reader has no answer. |
 | `HealerOOM.ManaReader.AboveZero()` | Is the mana above zero? `true`, `false`, or `nil`. |

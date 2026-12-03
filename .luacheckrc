@@ -31,6 +31,9 @@ globals = {
     "Enum",
     "UnitPower",
     "UnitPowerMax",
+    "UnitPowerPercent",
+    "C_CurveUtil",
+    "UIParent",
     "issecretvalue",
     "InCombatLockdown",
     "GetGameMessageInfo",
@@ -42,7 +45,6 @@ globals = {
     -- The options page: the settings API, the parent of its canvas, the
     -- fonts of its rows, and the version of the manifest.
     "Settings",
-    "UIParent",
     "GameFontNormal",
     "GameFontHighlight",
     "GetAddOnMetadata",
