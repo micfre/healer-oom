@@ -651,6 +651,77 @@ for _, case in ipairs(NO_ANSWER) do
 end
 print('ok - the page shows the macro text and the version, from the manifest or from Core')
 
+-- The Reset button. The first click only asks, and changes nothing. A
+-- second click within five seconds puts every setting back to its
+-- default through the setter of Core, and the page shows the defaults
+-- again at once. The button says that it is armed, and that the reset
+-- happened.
+local CHANGED = {
+    enabled = false, channel = "CUSTOM", customChannel = "healercd", groupType = "RAID",
+    onlyInInstance = true, announceInArenas = true,
+    announceLowMana = false, announceOutOfMana = false, announceDeath = false, announceResurrect = false,
+    lowManaThreshold = 50, oomThreshold = 1,
+    lowManaMessage = "Low.", oomMessage = "OOM.", deathMessage = "Dead.", resurrectMessage = "Rez %t.",
+}
+game = world(CHANGED)
+local resetRow = rowByLabel("Defaults")
+local resetButton = control(resetRow, "Button")
+assert(resetButton ~= nil, 'the Defaults row must carry the Reset button')
+assert(resetButton.template == "UIPanelButtonTemplate", 'the Reset button must be the client\'s own button')
+assert(resetButton:GetText() == "Reset to defaults", 'the Reset button must offer to reset to defaults')
+resetButton:Click()
+assert(resetButton:GetText() == "Click again to reset", 'the first click must ask for a second click')
+for key, value in pairs(CHANGED) do
+    assert(HealerOOMDB[key] == value, 'the first click must change nothing: ' .. key .. ' must stay ' .. tostring(value))
+end
+-- A second click within the five seconds restores every default. The
+-- spy proves that every setting goes back through the setter of Core,
+-- and the page shows what the setters stored.
+local seen = {}
+local original = HealerOOM.SetSetting
+HealerOOM.SetSetting = function(key, value)
+    seen[key] = value
+    return original(key, value)
+end
+game:Advance(4.5)
+resetButton:Click()
+HealerOOM.SetSetting = original
+for key, value in pairs(HealerOOM.DEFAULTS) do
+    assert(seen[key] == value, 'the second click must put ' .. key .. ' back through the setter')
+    assert(HealerOOMDB[key] == value, 'the second click must store the default of ' .. key)
+end
+assert(control(rowByLabel("Enabled"), "CheckButton"):GetChecked() == true, 'the page must show the master switch on again')
+assert(control(rowByLabel("Only in an instance"), "CheckButton"):GetChecked() == false, 'the page must show the option off again')
+assert(control(rowByLabel("Channel"), "DropdownButton"):GetText() == "Party", 'the page must show the Party channel again')
+assert(control(rowByLabel("Group type"), "DropdownButton"):GetText() == "Party", 'the page must show the Party group type again')
+assert(control(rowByLabel("Low mana"), "Slider"):GetValue() == 25 and showsText(rowByLabel("Low mana"), "25%"),
+    'the page must show the low-mana threshold at 25 percent again')
+assert(control(rowByLabel("Out of mana"), "Slider"):GetValue() == 5 and showsText(rowByLabel("Out of mana"), "5%"),
+    'the page must show the out-of-mana threshold at 5 percent again')
+assert(control(rowByLabel("Death"), "EditBox"):GetText() == "Healer has died."
+    and grey(control(rowByLabel("Death"), "EditBox")), 'the page must show the default death message as the grey hint again')
+assert(control(rowByLabel("Channel"), "EditBox"):IsShown() == false, 'the page must hide the name box of the custom channel again')
+assert(resetButton:GetText() == "Settings reset", 'the button must say that the settings were reset')
+print('ok - the first Reset click asks, and a second click within five seconds restores every default through the setter')
+
+-- A second click after five seconds only asks again. It restores
+-- nothing, and the button goes back to its first label on its own. A
+-- click within five seconds of that late one then resets.
+game = world()
+resetButton = control(rowByLabel("Defaults"), "Button")
+resetButton:Click()
+HealerOOM.SetSetting("enabled", false)
+game:Advance(5.5)
+assert(resetButton:GetText() == "Reset to defaults", 'after five seconds, the Reset button must stop asking')
+resetButton:Click()
+assert(resetButton:GetText() == "Click again to reset", 'a late click must only ask again')
+assert(HealerOOMDB.enabled == false, 'a late click must restore nothing')
+game:Advance(1)
+resetButton:Click()
+assert(HealerOOMDB.enabled == true and resetButton:GetText() == "Settings reset",
+    'the click after a late one must reset, because the late click armed the button again')
+print('ok - a Reset click after five seconds only asks again and restores nothing')
+
 -- The status block. While the page is shown, it says what the addon does
 -- and which gate fails. Its lines are the texts of the Status row under
 -- its label and its note. Each scenario opens the page the way the

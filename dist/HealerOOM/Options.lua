@@ -103,6 +103,15 @@ local OWN_RED, OWN_GREEN, OWN_BLUE = 1, 1, 1
 -- The manual announce, as the player puts it in a macro.
 local MACRO_TEXT = "/oom now"
 
+-- The Reset button. The first click asks, and a second click within
+-- five seconds restores every default. The button says what it waits
+-- for, then what it did.
+local RESET_TEXT = "Reset to defaults"
+local RESET_ASK = "Click again to reset"
+local RESET_DONE = "Settings reset"
+local RESET_WINDOW = 5
+local RESET_DONE_FOR = 3
+
 -- The version of the addon: the manifest answers through
 -- GetAddOnMetadata, behind a type check and a protected call. A client
 -- that does not answer, or answers nothing usable, gets the constant of
@@ -144,6 +153,11 @@ local dropdowns = {}
 -- The name box of a custom channel: the row it sits on, the box, its
 -- label, and a flag for the moments the page sets its text.
 local channelName = nil
+
+-- The Reset button, and the moment its first click armed it. A click
+-- within the window of the first one restores the defaults.
+local resetButton = nil
+local resetArmedAt = nil
 
 -- The texts of the status block, in the order of its lines.
 local statusLines = {}
@@ -562,6 +576,57 @@ local function refreshStatus()
     statusLines[DROPPED]:SetText(droppedLine())
 end
 
+-- Calls a one-shot timer through a type check and a protected call. A
+-- build without the timer keeps the Reset button working: the late
+-- click is told by the clock, and only the label stays as it was.
+local function after(seconds, callback)
+    if type(C_Timer) ~= "table" or type(C_Timer.After) ~= "function" then return end
+    pcall(C_Timer.After, seconds, callback)
+end
+
+-- Puts the defaults back through the setters of Core, so a value that
+-- breaks its rule still falls back to its default, and shows them on
+-- the page at once. The status block follows when the page is shown.
+local function applyDefaults()
+    for key in pairs(ns.DEFAULTS) do
+        ns.SetSetting(key, ns.DEFAULTS[key])
+    end
+    sync()
+    if page ~= nil and page:IsShown() then refreshStatus() end
+end
+
+-- The button label, when the build made a button.
+local function resetLabel(label)
+    if resetButton ~= nil then resetButton:SetText(label) end
+end
+
+-- A click on Reset: the first asks and arms the button; a second click
+-- within five seconds restores every default. A click after that only
+-- asks again. A timer puts the label back, and the same click checks
+-- the clock, so the window holds on a build without the timer.
+local function clickReset()
+    local now = GetTime()
+    if resetArmedAt ~= nil and now - resetArmedAt <= RESET_WINDOW then
+        resetArmedAt = nil
+        applyDefaults()
+        resetLabel(RESET_DONE)
+        after(RESET_DONE_FOR, function()
+            if resetArmedAt == nil and resetButton ~= nil and resetButton:GetText() == RESET_DONE then
+                resetLabel(RESET_TEXT)
+            end
+        end)
+        return
+    end
+    local armedAt = now
+    resetArmedAt = armedAt
+    resetLabel(RESET_ASK)
+    after(RESET_WINDOW, function()
+        if resetArmedAt ~= armedAt then return end
+        resetArmedAt = nil
+        if resetButton ~= nil and resetButton:GetText() == RESET_ASK then resetLabel(RESET_TEXT) end
+    end)
+end
+
 -- Builds the page: a hidden canvas under UIParent, named for the
 -- category, with the height of its content for the scroll frame of
 -- the options window. The rows come in the order of the specification,
@@ -606,9 +671,16 @@ local function build()
     end
     local defaults = row(BUTTON_ROW, "Defaults",
         "The button asks for a second click, then puts every setting back to its default.")
+    resetButton = create("Button", defaults.frame, "UIPanelButtonTemplate")
+    if resetButton ~= nil then
+        resetButton:SetPoint("TOPLEFT", defaults.frame, "TOPLEFT", TEXT_X, BUTTON_Y)
+        resetButton:SetSize(130, 22)
+        resetButton:SetText(RESET_TEXT)
+        resetButton:SetScript("OnClick", clickReset)
+    end
     local shown = text(defaults.frame, GameFontHighlight)
     shown:SetText("Version " .. version())
-    shown:SetPoint("LEFT", defaults.frame, "TOPLEFT", TEXT_X + 132, BUTTON_Y - 11)
+    shown:SetPoint("LEFT", defaults.frame, "TOPLEFT", TEXT_X + 142, BUTTON_Y - 11)
     layout()
     sync()
 
