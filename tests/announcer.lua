@@ -31,10 +31,11 @@ local function world(saved, setup)
 end
 
 -- Raises a request the way a monitor does: the kind of the announcement,
--- the line, and a check that answers whether the line is still true. A
--- request without a check stays true.
-local function raise(kind, text, stillTrue)
-    return HealerOOM.Announcer.Request(kind, text, stillTrue or function() return true end)
+-- the line, a check that answers whether the line is still true, and a
+-- function to call when the line went out. A request without a check
+-- stays true, and one without the function hears nothing.
+local function raise(kind, text, stillTrue, onSent)
+    return HealerOOM.Announcer.Request(kind, text, stillTrue or function() return true end, onSent)
 end
 
 -- The last line the Announcer dropped: its kind, its reason, and its time.
@@ -260,6 +261,82 @@ raise("DEATH", "Healer has died.")
 game:Advance(0.5)
 assert(#game.chat.sent == 1 and game.chat.sent[1].at == 1.0, 'the line goes out again once the function is back')
 print('ok - a missing chat-send function drops the line with a reason')
+
+-- A monitor hears when its line went out. The fourth argument of a
+-- request is a function the Announcer calls when it sends the line, and
+-- only then: a line that waits has not been heard, and a line that is
+-- dropped never calls it. So "announced" means sent, never requested.
+local game = world()
+local heard = 0
+raise("DEATH", "Healer has died.", nil, function() heard = heard + 1 end)
+assert(heard == 0, 'a line that waits is not announced')
+game:Advance(0.5)
+assert(heard == 1, 'the monitor must hear that its line went out')
+game:Advance(10)
+assert(heard == 1, 'and once is once')
+local dropped = world({ enabled = false })
+heard = 0
+raise("DEATH", "Healer has died.", nil, function() heard = heard + 1 end)
+dropped:Advance(2)
+assert(heard == 0 and lastDrop() ~= nil, 'a line that is dropped is never announced')
+print('ok - a request can hear when its line went out, and a dropped line never hears it')
+
+-- The same mana line goes out at most once in thirty seconds. A request
+-- for that line inside the gap is dropped on its poll with the reason,
+-- never queued. The first request after the gap goes out on its poll.
+-- The line went out at 0.5; a request at 29.5 is still inside the gap on
+-- the poll at 30.0, and a request at 30.0 goes out on the poll at 30.5.
+local game = world()
+raise("LOW_MANA", "Healer is low mana.")
+game:Advance(0.5)
+raise("LOW_MANA", "Healer is low mana.")
+game:Advance(0.5)
+local sent = game.chat.sent
+local dropped = lastDrop()
+assert(#sent == 1 and dropped ~= nil and dropped.kind == "LOW_MANA" and dropped.text == "Healer is low mana.",
+    'a mana line inside its gap must not go out')
+assert(dropped.reason == "repeat gap: this line went out less than 30 seconds ago" and dropped.at == 1.0,
+    'the drop must carry the repeat gap as its reason, at 1.0, not "' .. tostring(dropped.reason) .. '" at ' .. tostring(dropped.at))
+game:Advance(28.5)
+raise("LOW_MANA", "Healer is low mana.")
+game:Advance(0.5)
+assert(#game.chat.sent == 1 and lastDrop().at == 30.0, 'a request at 29.5 is still inside the gap on the poll at 30.0')
+raise("LOW_MANA", "Healer is low mana.")
+game:Advance(0.5)
+sent = game.chat.sent
+assert(#sent == 2 and sent[2].text == "Healer is low mana." and sent[2].at == 30.5,
+    'the first request after the gap must go out on its poll, at 30.5')
+print('ok - the same mana line goes out at most once in 30 seconds')
+
+-- The gap is for one line only. The other mana line, and the lines that
+-- are not mana lines, are not held by it: each death is reported. The
+-- three seconds between any two lines still hold.
+local game = world()
+raise("OUT_OF_MANA", "Healer is OOM.")
+game:Advance(0.5)
+raise("LOW_MANA", "Healer is low mana.")
+game:Advance(3.0)
+local sent = game.chat.sent
+assert(#sent == 2 and sent[2].text == "Healer is low mana." and sent[2].at == 3.5,
+    'the gap of the out-of-mana line must not hold the low mana line')
+raise("DEATH", "Healer has died.")
+game:Advance(3.0)
+raise("DEATH", "Healer has died.")
+game:Advance(3.0)
+assert(#game.chat.sent == 4 and game.chat.sent[4].text == "Healer has died.",
+    'the gap must not hold the death line: each death is reported')
+print('ok - the repeat gap holds a mana line only, never another line')
+
+-- The gap counts every send of the line, whoever asked for it. A send
+-- that names the kind of its line, as the manual announce will, starts
+-- the gap for the automatic line of the same kind.
+local game = world()
+HealerOOM.Announcer.Send("Healer is OOM.", "OUT_OF_MANA")
+raise("OUT_OF_MANA", "Healer is OOM.")
+game:Advance(0.5)
+assert(#game.chat.sent == 1 and lastDrop().reason == "repeat gap: this line went out less than 30 seconds ago",
+    'a send of the out-of-mana line that names its kind must start the gap for the automatic one')
+print('ok - a send that names its kind starts the repeat gap')
 
 -- The sweep over every session of the suite: no line went to Say or to
 -- any chat type but the three channels, and no addon message went out.
