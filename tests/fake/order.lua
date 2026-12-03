@@ -4,9 +4,10 @@
 -- Order: a service may use what the services before it installed. The
 -- clock comes first because recorders stamp their lines with its time,
 -- the secret service comes before the frames whose widths may be
--- secret, and the frames come before the events that register on them.
--- The options service layers the widgets of the page on the frames, so
--- it comes after them.
+-- secret, the frames come before the events that register on them, and
+-- the casts come after the units whose records they read. The options
+-- service layers the widgets of the page on the frames, so it comes
+-- after them.
 return {
     "clock",
     "secret",
@@ -14,6 +15,7 @@ return {
     "options",
     "events",
     "unit",
+    "cast",
     "group",
     "instance",
     "messages",

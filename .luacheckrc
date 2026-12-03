@@ -36,6 +36,9 @@ globals = {
     "GetGameMessageInfo",
     "ERR_OUT_OF_MANA",
     "LE_GAME_ERR_OUT_OF_MANA",
+    "UnitCastingInfo",
+    "UnitIsPlayer",
+    "UnitName",
     -- The options page: the settings API, the parent of its canvas, the
     -- fonts of its rows, the two group questions of its status block,
     -- and the version of the manifest.
