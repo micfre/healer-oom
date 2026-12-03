@@ -263,6 +263,21 @@ game:Fire("UI_ERROR_MESSAGE", 77, "Not enough mana")
 assert(reader().TakeFailedCast() == true, 'and the new number must work')
 print('ok - the global number LE_GAME_ERR_OUT_OF_MANA is the last fallback')
 
+-- The globals go through the guard as well. A type check cannot tell a
+-- hidden value from a plain one, and a comparison with a hidden value
+-- raises. A hidden global text is skipped without raising, and the
+-- number takes over.
+game = world(function(w) w:RemoveApi("GetGameMessageInfo") end)
+game.player.inCombat = true
+ERR_OUT_OF_MANA = game.secret:Wrap("Not enough mana")
+game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, "Not enough mana")
+assert(reader().TakeFailedCast() == true, 'a hidden global text must be skipped, and the number must answer')
+LE_GAME_ERR_OUT_OF_MANA = game.secret:Wrap(15)
+game:Advance(60)
+game:Fire("UI_ERROR_MESSAGE", 15, "Not enough mana")
+assert(reader().TakeFailedCast() == false, 'with the text and the number hidden, no way is left, and nothing raises')
+print('ok - strategy C raises nothing when a global of the error is hidden')
+
 -- A payload of the wrong type raises nothing. It is no answer when no
 -- way can read it, and the name needs only the type.
 game = world()

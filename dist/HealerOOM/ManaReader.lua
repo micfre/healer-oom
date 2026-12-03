@@ -206,27 +206,34 @@ local OUT_OF_MANA = "ERR_OUT_OF_MANA"
 local function isOutOfMana(errorType, message)
     if hidden(errorType) then errorType = nil end
     if hidden(message) then message = nil end
+    -- The two globals go through the guard as well: a type check cannot
+    -- tell a hidden value from a plain one, and a comparison with a
+    -- hidden value raises.
+    local text, number = ERR_OUT_OF_MANA, LE_GAME_ERR_OUT_OF_MANA
+    if hidden(text) then text = nil end
+    if hidden(number) then number = nil end
     if type(GetGameMessageInfo) == "function" and type(errorType) == "number" then
         local name = ask(GetGameMessageInfo, errorType)
         if not hidden(name) and type(name) == "string" then
             return name == OUT_OF_MANA
         end
     end
-    if type(ERR_OUT_OF_MANA) == "string" and type(message) == "string" then
-        return message == ERR_OUT_OF_MANA
+    if type(text) == "string" and type(message) == "string" then
+        return message == text
     end
-    if type(LE_GAME_ERR_OUT_OF_MANA) == "number" and type(errorType) == "number" then
-        return errorType == LE_GAME_ERR_OUT_OF_MANA
+    if type(number) == "number" and type(errorType) == "number" then
+        return errorType == number
     end
     return false
 end
 
 -- The first of the three ways to know the error that this client has,
--- or nil when it has none.
+-- or nil when it has none. A hidden global is no way.
 local function wayToKnow()
     if type(GetGameMessageInfo) == "function" then return "GetGameMessageInfo" end
-    if type(ERR_OUT_OF_MANA) == "string" then return "ERR_OUT_OF_MANA" end
-    if type(LE_GAME_ERR_OUT_OF_MANA) == "number" then return "LE_GAME_ERR_OUT_OF_MANA" end
+    local text, number = ERR_OUT_OF_MANA, LE_GAME_ERR_OUT_OF_MANA
+    if not hidden(text) and type(text) == "string" then return "ERR_OUT_OF_MANA" end
+    if not hidden(number) and type(number) == "number" then return "LE_GAME_ERR_OUT_OF_MANA" end
     return nil
 end
 
