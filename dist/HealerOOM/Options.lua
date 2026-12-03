@@ -55,7 +55,8 @@ local SLIDER_ROW = 86
 local MACRO_ROW = 58
 local STATUS_LINES = 9
 local STATUS_ROW = 18 + STATUS_LINES * 16 + 6
-local TEXT_X = 24
+local CHECK_X = 0
+local TEXT_X = 36
 local NOTE_Y = -18
 
 -- The page, the category its registration answered, and whether the
@@ -67,6 +68,25 @@ local registered = false
 -- The rows of the page, from top to bottom, each with its frame and
 -- the height of its content.
 local rows = {}
+
+-- The check boxes of the page, by setting.
+local checks = {}
+
+-- Makes a frame of a widget type on the first template the build has,
+-- through protected calls: a template the build lacks makes CreateFrame
+-- raise, as it does for an unknown frame type. The widget types are
+-- intrinsic to the client, so the frame without a template is the last
+-- resort. When even that fails, the answer is nil and the page goes on
+-- without the control.
+local function create(frameType, parent, ...)
+    for index = 1, select("#", ...) do
+        local ok, frame = pcall(CreateFrame, frameType, nil, parent, (select(index, ...)))
+        if ok and type(frame) == "table" then return frame end
+    end
+    local ok, frame = pcall(CreateFrame, frameType, nil, parent)
+    if ok then return frame end
+    return nil
+end
 
 -- Lays the rows out from the top of the page, one under the other, and
 -- tells the scroll frame of the options window how far the content
@@ -107,6 +127,30 @@ local function row(height, label, note)
     return record
 end
 
+-- Puts the client's own check box for a switch on a row, at the left
+-- of the row. The client flips the box before OnClick runs, so the
+-- handler reads the box and writes that value through the setter. The
+-- setter answers what it stored, and the box follows that answer.
+local function addCheck(record, setting)
+    local frame = create("CheckButton", record.frame, "UICheckButtonTemplate")
+    if frame == nil then return end
+    frame:SetPoint("TOPLEFT", record.frame, "TOPLEFT", CHECK_X, 0)
+    frame:SetScript("OnClick", function(self)
+        local stored = ns.SetSetting(setting, self:GetChecked())
+        self:SetChecked(stored == true)
+    end)
+    checks[setting] = frame
+end
+
+-- Puts every control of the page on the saved value of its setting,
+-- read through the getter. The page is built on the saved table, and
+-- OnRefresh runs it again each time the options window shows the page.
+local function sync()
+    for setting, frame in pairs(checks) do
+        frame:SetChecked(ns.GetSetting(setting) == true)
+    end
+end
+
 -- Builds the page: a hidden canvas under UIParent, named for the
 -- category, with the height of its content for the scroll frame of
 -- the options window. The rows come in the order of the specification,
@@ -116,23 +160,29 @@ local function build()
     page:Hide()
     page.name = TITLE
     page.contentHeight = 1
-    page.OnRefresh = function() end
+    page.OnRefresh = sync
 
-    row(CHECK_ROW, "Enabled", "The master switch. Every announcement is off when it is off.")
+    addCheck(row(CHECK_ROW, "Enabled", "The master switch. Every announcement is off when it is off."), "enabled")
     row(CHECK_ROW, "Channel", "Where the lines go. Say is not offered: the client wants a key press for it.")
     row(CHECK_ROW, "Group type",
         "Party is a party of any size. Full Party is a party of five. Raid is a raid of any size.")
-    row(CHECK_ROW, "Only in an instance", "Announce only in a dungeon or a raid. Open-world groups stay quiet.")
-    row(CHECK_ROW, "Announce in arenas", "Arena lines pass only when this is on. A battleground never gets a line.")
-    row(SLIDER_ROW, "Low mana", "The line goes out when your mana is at or below the threshold.")
-    row(SLIDER_ROW, "Out of mana", "The line goes out when your mana falls below the threshold.")
-    row(BOX_ROW, "Death", "The line goes out once each time you die.")
-    row(BOX_ROW, "Resurrecting",
-        "The line goes out when you start a resurrection on another player. %t becomes the player's name.")
+    addCheck(row(CHECK_ROW, "Only in an instance",
+        "Announce only in a dungeon or a raid. Open-world groups stay quiet."), "onlyInInstance")
+    addCheck(row(CHECK_ROW, "Announce in arenas",
+        "Arena lines pass only when this is on. A battleground never gets a line."), "announceInArenas")
+    addCheck(row(SLIDER_ROW, "Low mana", "The line goes out when your mana is at or below the threshold."),
+        "announceLowMana")
+    addCheck(row(SLIDER_ROW, "Out of mana", "The line goes out when your mana falls below the threshold."),
+        "announceOutOfMana")
+    addCheck(row(BOX_ROW, "Death", "The line goes out once each time you die."), "announceDeath")
+    addCheck(row(BOX_ROW, "Resurrecting",
+        "The line goes out when you start a resurrection on another player. %t becomes the player's name."),
+        "announceResurrect")
     row(MACRO_ROW, "Manual announce", "Put this text in a macro to send the out-of-mana line with a key press:")
     row(STATUS_ROW, "Status", "What the addon does now, and which gate fails. It refreshes while the page is open.")
     row(CHECK_ROW, "Defaults", "The button asks for a second click, then puts every setting back to its default.")
     layout()
+    sync()
 end
 
 -- Registers the page. The canvas category is made once: a second

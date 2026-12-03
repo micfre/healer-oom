@@ -270,3 +270,82 @@ for _, row in ipairs(found) do
         'a row must be anchored to the left and the right of the page')
 end
 print('ok - the rows appear in the order of the specification, each with its label and its note')
+
+-- The check boxes. Seven rows carry one: the master switch, the two
+-- options, and the four announcement switches. Each is the client's own
+-- check box. It shows the saved value, and a click writes the flipped
+-- value through the setter of Core at once.
+local CHECK_ROWS = {
+    { "Enabled", "enabled", false, true },
+    { "Only in an instance", "onlyInInstance", true, false },
+    { "Announce in arenas", "announceInArenas", true, false },
+    { "Low mana", "announceLowMana", false, true },
+    { "Out of mana", "announceOutOfMana", false, true },
+    { "Death", "announceDeath", false, true },
+    { "Resurrecting", "announceResurrect", false, true },
+}
+game = world({
+    enabled = false, onlyInInstance = true, announceInArenas = true,
+    announceLowMana = false, announceOutOfMana = false, announceDeath = false, announceResurrect = false,
+})
+for _, entry in ipairs(CHECK_ROWS) do
+    local check = control(rowByLabel(entry[1]), "CheckButton")
+    assert(check ~= nil, 'the row "' .. entry[1] .. '" must carry a check box')
+    assert(check.template == "UICheckButtonTemplate", 'the check box of "' .. entry[1] .. '" must be the client\'s own')
+    assert(check:GetChecked() == entry[3],
+        'the check box of "' .. entry[1] .. '" must show the saved value ' .. tostring(entry[3]))
+    check:Click()
+    assert(HealerOOMDB[entry[2]] == entry[4],
+        'a click on "' .. entry[1] .. '" must store ' .. tostring(entry[4]) .. ' through the setter, at once')
+    assert(check:GetChecked() == entry[4], 'the check box of "' .. entry[1] .. '" must follow what the setter stored')
+end
+assert(#game.settings.calls == 2, 'a click must register nothing again')
+print('ok - every check box shows the saved value, and a click writes through the setter at once')
+
+-- A fresh install shows the defaults: the master switch on, the two
+-- options off, and the four announcements on.
+local FRESH_BOXES = {
+    { "Enabled", true }, { "Only in an instance", false }, { "Announce in arenas", false },
+    { "Low mana", true }, { "Out of mana", true }, { "Death", true }, { "Resurrecting", true },
+}
+game = world()
+for _, entry in ipairs(FRESH_BOXES) do
+    assert(control(rowByLabel(entry[1]), "CheckButton"):GetChecked() == entry[2],
+        'on a fresh install, "' .. entry[1] .. '" must be ' .. tostring(entry[2]))
+end
+-- A wrong saved value never reaches the page: the default stood in
+-- before the page was built.
+game = world({ enabled = "yes", onlyInInstance = 1, announceDeath = nil })
+assert(control(rowByLabel("Enabled"), "CheckButton"):GetChecked() == true, 'a wrong saved switch must show its default, true')
+assert(control(rowByLabel("Only in an instance"), "CheckButton"):GetChecked() == false, 'a wrong saved option must show its default, false')
+assert(control(rowByLabel("Death"), "CheckButton"):GetChecked() == true, 'a missing saved switch must show its default, true')
+print('ok - a fresh install shows the defaults on the check boxes, and a wrong saved value shows its default')
+
+-- The options window calls OnRefresh each time it shows the page. The
+-- refresh puts the boxes on the saved table, so a switch changed
+-- elsewhere, as /oom off will change it, shows on the page.
+game = world()
+HealerOOM.SetSetting("enabled", false)
+HealerOOM.SetSetting("announceInArenas", true)
+page():OnRefresh()
+assert(control(rowByLabel("Enabled"), "CheckButton"):GetChecked() == false, 'OnRefresh must show the master switch off')
+assert(control(rowByLabel("Announce in arenas"), "CheckButton"):GetChecked() == true, 'OnRefresh must show the arena option on')
+assert(HealerOOMDB.enabled == false and HealerOOMDB.announceInArenas == true, 'a refresh must write nothing')
+print('ok - OnRefresh puts the check boxes on the saved table and writes nothing')
+
+-- A build that cannot make a check box loses the boxes and nothing
+-- else: the page builds with its rows and registers as usual, and the
+-- setting keeps its saved value.
+game = ADDON(function(w)
+    local original = CreateFrame
+    CreateFrame = function(kind, ...)
+        if kind == "CheckButton" then error("unknown frame type 'CheckButton'", 2) end
+        return original(kind, ...)
+    end
+end)
+game:Login({ enabled = false })
+assert(control(rowByLabel("Enabled"), "CheckButton") == nil, 'a build without the check box type must get no check box')
+assert(#rows() == #ROWS and table.concat(calls(game), ",") == "RegisterCanvasLayoutCategory,RegisterAddOnCategory",
+    'a build without the check box type must still get the rows and the registration')
+assert(HealerOOMDB.enabled == false, 'a build without the check box type must leave the saved table alone')
+print('ok - a build that cannot make a check box loses the boxes and nothing else')
