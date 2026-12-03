@@ -33,7 +33,8 @@
 --      for mana. C answers the out-of-mana question from that, and
 --      nothing else.
 --
--- The preference is A, then B, then C.
+-- The preference is A, then B, then C. The list is STRATEGIES below. A
+-- new strategy is one more table of the same shape, at its place.
 --
 -- The guard. Every value the game may hide goes through the secret guard
 -- before any arithmetic: issecretvalue, behind a type check and a
@@ -102,6 +103,13 @@ local function plainNumber(value)
     return value
 end
 
+-- The strategy at work, chosen by the self-test; whether the self-test
+-- ran; and what it found wrong with each strategy it passed over, for a
+-- report with facts.
+local current = nil
+local tested = false
+local failures = {}
+
 -- Strategy A, the plain numbers. Both numbers go through the guard on
 -- every read, so a value that turns secret costs the answer and raises
 -- nothing.
@@ -161,17 +169,128 @@ function strategyA.why()
     return "the maximum mana is not above zero"
 end
 
+-- Strategy C, the failed cast. The game fires UI_ERROR_MESSAGE when a
+-- cast fails, with the type of the error and the text of the message.
+-- A cast that fails for mana is the one sign of "out of mana" a client
+-- gives without showing a number. The reader hears it only while
+-- strategy C is at work, only in combat, and at most once in sixty
+-- seconds. The combat question is asked at the moment of the message,
+-- as the specification decides, so no extra event is needed. One heard
+-- cast is one answer, and the monitor takes it: TakeFailedCast() answers
+-- true once per heard cast.
+--
+-- Strategy C answers the out-of-mana question and nothing else. It
+-- cannot see the mana, so it cannot check the zero-mana rule either:
+-- a talent change that sets the mana to zero, followed by a failed
+-- cast, would send the line. That is accepted and documented; the
+-- sixty-second cap bounds it, and the state line says it.
+local SIXTY_SECONDS = 60.0
+
+local strategyC = {
+    name = "C",
+    fresh = false,        -- a heard cast that nobody took yet
+    lastAnswerAt = nil,   -- the time of the last heard cast
+    heard = false,        -- a cast was heard this session
+}
+
+-- Whether an error message says that a cast failed for mana. Three ways,
+-- in this order, and each is the fallback for the one before it: the
+-- name that GetGameMessageInfo gives the type, the global text, and the
+-- global number. A name that names another error ends the question: the
+-- fallbacks are for a client that cannot answer, not for a second
+-- opinion. The number of a type moves between patches, so the reader
+-- reads the global and holds no number of its own.
+local OUT_OF_MANA = "ERR_OUT_OF_MANA"
+
+local function isOutOfMana(errorType, message)
+    if hidden(errorType) then errorType = nil end
+    if hidden(message) then message = nil end
+    if type(GetGameMessageInfo) == "function" and type(errorType) == "number" then
+        local name = ask(GetGameMessageInfo, errorType)
+        if not hidden(name) and type(name) == "string" then
+            return name == OUT_OF_MANA
+        end
+    end
+    if type(ERR_OUT_OF_MANA) == "string" and type(message) == "string" then
+        return message == ERR_OUT_OF_MANA
+    end
+    if type(LE_GAME_ERR_OUT_OF_MANA) == "number" and type(errorType) == "number" then
+        return errorType == LE_GAME_ERR_OUT_OF_MANA
+    end
+    return false
+end
+
+-- The first of the three ways to know the error that this client has,
+-- or nil when it has none.
+local function wayToKnow()
+    if type(GetGameMessageInfo) == "function" then return "GetGameMessageInfo" end
+    if type(ERR_OUT_OF_MANA) == "string" then return "ERR_OUT_OF_MANA" end
+    if type(LE_GAME_ERR_OUT_OF_MANA) == "number" then return "LE_GAME_ERR_OUT_OF_MANA" end
+    return nil
+end
+
+-- Strategy C needs the guard, the combat question, and one way to know
+-- the error.
+function strategyC.available()
+    if guard() == nil then return false end
+    if type(ask(InCombatLockdown)) ~= "boolean" then return false end
+    return wayToKnow() ~= nil
+end
+
+-- The message of the moment. The combat question is asked here and
+-- nowhere else, because only this moment matters.
+local function hearCast(errorType, message)
+    if current ~= strategyC then return end
+    local inCombat = ask(InCombatLockdown)
+    if hidden(inCombat) then return end
+    if inCombat ~= true then return end
+    if not isOutOfMana(errorType, message) then return end
+    local now = GetTime()
+    if strategyC.lastAnswerAt ~= nil and now - strategyC.lastAnswerAt < SIXTY_SECONDS then return end
+    strategyC.lastAnswerAt = now
+    strategyC.fresh = true
+    strategyC.heard = true
+end
+
+-- Strategy C answers no predicate.
+function strategyC.atLeast()
+    return nil
+end
+
+function strategyC.aboveZero()
+    return nil
+end
+
+-- The answer of one heard cast, taken by the first caller.
+function strategyC.failedCast()
+    local answer = strategyC.fresh
+    strategyC.fresh = false
+    return answer
+end
+
+-- Strategy C is verified by a heard cast and by nothing else.
+function strategyC.verified()
+    return strategyC.heard
+end
+
+function strategyC.state()
+    return "strategy C: failed casts only; the zero-mana rule does not apply"
+end
+
+-- What keeps strategy C from working, in a few words, for the report.
+function strategyC.why()
+    if guard() == nil then return "the client has no secret guard" end
+    if type(InCombatLockdown) ~= "function" then return "the client has no combat question" end
+    if type(ask(InCombatLockdown)) ~= "boolean" then return "the game does not say whether you are in combat" end
+    return "the client has no way to name the error"
+end
+
 -- The strategies in the order of the preference: A, then B, then C.
 -- Strategy B takes its place between A and C when its ticket comes.
 local STRATEGIES = {
     strategyA,
+    strategyC,
 }
-
--- The strategy at work, chosen by the self-test, and what the self-test
--- found wrong with each one it passed over, for a report with facts.
-local current = nil
-local tested = false
-local failures = {}
 
 -- The self-test: the first available strategy is the one at work.
 function Reader.SelfTest()
@@ -206,11 +325,15 @@ function Reader.Status()
 end
 
 -- Gate 9 for one announcement kind: does the reader have an answer for
--- that line? A line that is not a mana line needs no answer.
+-- that line? A line that is not a mana line needs no answer. Strategy C
+-- answers the out-of-mana line only.
 function Reader.HasAnswer(kind)
     if kind ~= "LOW_MANA" and kind ~= "OUT_OF_MANA" then return true end
     if not tested then return false, "the mana reader has not tested itself yet" end
     if current == nil then return false, "the mana cannot be read: no strategy works" end
+    if kind == "LOW_MANA" and current == strategyC then
+        return false, "strategy C sees failed casts only: the low mana line has no answer"
+    end
     return true
 end
 
@@ -225,13 +348,24 @@ function Reader.AboveZero()
     return current.aboveZero()
 end
 
+-- The answer of a heard failed cast: true once per cast that strategy C
+-- heard, and false from every other strategy. The monitor asks on every
+-- poll, so the answer reaches it on the poll after the cast.
+function Reader.TakeFailedCast()
+    if current == nil then return false end
+    return current.failedCast() == true
+end
+
 -- The reader tests itself at login. Some events do not exist on a given
 -- build of the client, so every registration goes through a protected
 -- call.
 local events = CreateFrame("Frame")
 pcall(events.RegisterEvent, events, "PLAYER_LOGIN")
-events:SetScript("OnEvent", function(_, event)
+pcall(events.RegisterEvent, events, "UI_ERROR_MESSAGE")
+events:SetScript("OnEvent", function(_, event, errorType, message)
     if event == "PLAYER_LOGIN" then
         Reader.SelfTest()
+    elseif event == "UI_ERROR_MESSAGE" then
+        hearCast(errorType, message)
     end
 end)

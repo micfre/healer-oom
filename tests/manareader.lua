@@ -84,9 +84,9 @@ assert(reader().AtLeast(5) == false and reader().AtLeast(1) == true, 'at 2 perce
 print('ok - the answers follow the mana')
 
 -- Strategy A needs both numbers plain. When either is hidden, absent, or
--- not a number, strategy A is not at work and no predicate has an
--- answer. The secret still sits in the world, so a reader that touched
--- it would raise here.
+-- not a number, strategy A is not at work, strategy C takes its place,
+-- and no predicate has an answer. The secret still sits in the world,
+-- so a reader that touched it would raise here.
 local HIDDEN = {
     { "the mana is secret", function(w) w.mana.secret = true end },
     { "the maximum is secret", function(w) w.mana.maxSecret = true end },
@@ -102,7 +102,7 @@ for _, case in ipairs(HIDDEN) do
         case[2](w)
     end)
     local status = reader().Status()
-    assert(status.strategy ~= "A", 'strategy A must not be at work when ' .. case[1])
+    assert(status.strategy == "C", 'strategy C must take over when ' .. case[1] .. ', not ' .. tostring(status.strategy))
     assert(status.verified == false, 'nothing is verified when ' .. case[1])
     assert(reader().AtLeast(26) == nil and reader().AtLeast(5) == nil and reader().AboveZero() == nil,
         'no predicate may have an answer when ' .. case[1])
@@ -148,3 +148,193 @@ UnitPower = function() error("UnitPower is not ready") end
 assert(reader().AtLeast(26) == nil, 'a raising UnitPower answers nothing')
 assert(reader().AtLeast(26) == nil, 'and asks again without harm')
 print('ok - a game function that raises costs the answer and nothing else')
+
+-- Strategy C, the failed cast. The game fires UI_ERROR_MESSAGE when a
+-- cast fails, with the type of the error and its text. Under strategy C
+-- the reader hears the out-of-mana error, and only that one, and hands
+-- the monitor one answer per heard cast: TakeFailedCast() answers true
+-- once, and false until the next heard cast.
+--
+-- Strategy C is used only when strategy A is unavailable. With plain
+-- numbers at work, a failed cast changes nothing.
+local game = world(function(w)
+    w.mana.secret = false
+    w.player.inCombat = true
+end)
+game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
+assert(reader().TakeFailedCast() == false, 'under strategy A, a failed cast is not an answer')
+assert(reader().Status().strategy == "A", 'under strategy A, a failed cast changes nothing')
+print('ok - strategy C is used only when strategy A is unavailable')
+
+-- Strategy C is used only in combat. The reader asks the game whether
+-- the player is in combat at the moment of the message. Out of combat,
+-- the same message is not an answer.
+game = world()
+assert(reader().Status().strategy == "C", 'with the mana secret, strategy C is at work')
+assert(game:Listens("UI_ERROR_MESSAGE"), 'the reader must listen for UI_ERROR_MESSAGE')
+game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
+assert(reader().TakeFailedCast() == false, 'out of combat, a failed cast is not an answer')
+game.player.inCombat = true
+game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
+assert(reader().TakeFailedCast() == true, 'in combat, a failed cast for mana is an answer')
+assert(reader().TakeFailedCast() == false, 'and one cast is one answer')
+game:Advance(60)
+game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
+assert(reader().TakeFailedCast() == true, 'a cast sixty seconds later is another answer')
+print('ok - strategy C is used only in combat, read at the moment of the message')
+
+-- Strategy C answers at most once in 60 seconds. A failed cast that
+-- comes sooner is not an answer, even when the last one was taken.
+game = world()
+game.player.inCombat = true
+game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
+assert(reader().TakeFailedCast() == true, 'the first failed cast is an answer')
+game:Advance(59.5)
+game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
+assert(reader().TakeFailedCast() == false, 'a failed cast 59.5 seconds later is not an answer')
+game:Advance(0.5)
+game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
+assert(reader().TakeFailedCast() == true, 'a failed cast 60 seconds later is an answer again')
+-- A failed cast that is not taken does not extend the gap.
+game:Advance(10)
+game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
+assert(reader().TakeFailedCast() == false, 'ten seconds after an answer, a cast is not an answer')
+game:Advance(50)
+game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
+assert(reader().TakeFailedCast() == true, 'sixty seconds after the last answer, a cast is an answer')
+print('ok - strategy C answers at most once in 60 seconds')
+
+-- The error is recognised by name. GetGameMessageInfo maps the type of
+-- the message to the name of its global string, ERR_OUT_OF_MANA. The
+-- name alone is enough: the number of the type is not the global number
+-- and the text may say anything.
+game = world()
+game.player.inCombat = true
+game.messages.errors[77] = { name = "ERR_OUT_OF_MANA", text = "Not enough mana" }
+game:Fire("UI_ERROR_MESSAGE", 77, "Not enough mana")
+assert(reader().TakeFailedCast() == true, 'the name of the error type must be the first way to know it')
+game:Advance(60)
+game:Fire("UI_ERROR_MESSAGE", 77, "whatever the client says")
+assert(reader().TakeFailedCast() == true, 'the name alone must be enough: neither the number nor the text matches')
+print('ok - strategy C knows the error by the name GetGameMessageInfo gives its type')
+
+-- A failed cast for another reason is not an answer. The name decides,
+-- whatever the text says.
+game = world()
+game.player.inCombat = true
+game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_RANGE, ERR_OUT_OF_MANA)
+assert(reader().TakeFailedCast() == false, 'an out-of-range error is not an answer, even with the mana text')
+-- And an error that none of the three ways knows is not an answer.
+game:Fire("UI_ERROR_MESSAGE", 1000, ERR_OUT_OF_RANGE)
+assert(reader().TakeFailedCast() == false, 'a type without a name, a text that is not the one, and a number that is not the one is no answer')
+print('ok - strategy C answers only to the out-of-mana error')
+
+-- The global text is the fallback when GetGameMessageInfo cannot answer:
+-- a build without the function, a function that raises, or a type it
+-- knows nothing about.
+for _, case in ipairs({
+    { "a build without GetGameMessageInfo", function(w) w:RemoveApi("GetGameMessageInfo") end },
+    { "a GetGameMessageInfo that raises", function() GetGameMessageInfo = function() error("not ready") end end },
+    { "a type GetGameMessageInfo does not know", function(w) w.messages.errors[15] = nil end },
+}) do
+    local session = world(case[2])
+    session.player.inCombat = true
+    session:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
+    assert(reader().TakeFailedCast() == true, 'the global text must be the fallback when ' .. case[1])
+    assert(session:Listens("UI_ERROR_MESSAGE"), 'the reader must keep listening when ' .. case[1])
+end
+print('ok - the global text ERR_OUT_OF_MANA is the fallback for the name')
+
+-- The global number is the last fallback, when neither the name nor the
+-- text can answer. The reader reads the global and holds no number of
+-- its own, so a patch that moves the type moves the answer with it.
+game = world(function(w)
+    w:RemoveApi("GetGameMessageInfo")
+    w:RemoveApi("ERR_OUT_OF_MANA")
+end)
+game.player.inCombat = true
+game:Fire("UI_ERROR_MESSAGE", 15, "Not enough mana")
+assert(reader().TakeFailedCast() == true, 'the global number must be the last fallback')
+game:Advance(60)
+LE_GAME_ERR_OUT_OF_MANA = 77
+game:Fire("UI_ERROR_MESSAGE", 15, "Not enough mana")
+assert(reader().TakeFailedCast() == false, 'the old number must stop working when the global moves')
+game:Fire("UI_ERROR_MESSAGE", 77, "Not enough mana")
+assert(reader().TakeFailedCast() == true, 'and the new number must work')
+print('ok - the global number LE_GAME_ERR_OUT_OF_MANA is the last fallback')
+
+-- A payload of the wrong type raises nothing. It is no answer when no
+-- way can read it, and the name needs only the type.
+game = world()
+game.player.inCombat = true
+game:Fire("UI_ERROR_MESSAGE", "fifteen", 42)
+assert(reader().TakeFailedCast() == false, 'a type that is not a number and a text that is not a string are no answer')
+game:Fire("UI_ERROR_MESSAGE")
+assert(reader().TakeFailedCast() == false, 'a message without a payload is no answer')
+game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, 42)
+assert(reader().TakeFailedCast() == true, 'the name needs only the type, so a text of the wrong type costs nothing')
+print('ok - strategy C raises nothing on a payload of the wrong type')
+
+-- What strategy C reports. It answers the out-of-mana question and
+-- nothing else: no predicate has an answer under it, the low mana line
+-- has none either, and the zero-mana rule cannot be checked. The state
+-- line says both. Strategy C is verified only by a failed cast: the
+-- path is wired, but nothing proves it until the game says the word.
+game = world()
+local status = reader().Status()
+assert(status.strategy == "C" and status.verified == false, 'strategy C is at work, and not verified before a failed cast')
+assert(status.state == "strategy C: failed casts only; the zero-mana rule does not apply",
+    'the state line of strategy C must say what it sees, not "' .. tostring(status.state) .. '"')
+assert(reader().HasAnswer("OUT_OF_MANA") == true, 'strategy C answers the out-of-mana line')
+local has, reason = reader().HasAnswer("LOW_MANA")
+assert(has == false and reason == "strategy C sees failed casts only: the low mana line has no answer",
+    'strategy C does not answer the low mana line, and the reason must say so, not "' .. tostring(reason) .. '"')
+assert(reader().AtLeast(26) == nil and reader().AtLeast(5) == nil and reader().AboveZero() == nil,
+    'under strategy C, no predicate has an answer')
+game.player.inCombat = true
+game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
+assert(reader().Status().verified == true, 'a heard failed cast verifies strategy C')
+print('ok - strategy C answers the out-of-mana line only, and its state line says so')
+
+-- Strategy C needs the combat question and one way to know the error. A
+-- build without InCombatLockdown has no strategy C, and with the mana
+-- secret no strategy at all: the reader reports no answer, with the
+-- reason of each strategy it passed over.
+local WITHOUT = {
+    { "no InCombatLockdown", function(w) w:RemoveApi("InCombatLockdown") end },
+    { "no way to know the error", function(w)
+        w:RemoveApi("GetGameMessageInfo")
+        w:RemoveApi("ERR_OUT_OF_MANA")
+        w:RemoveApi("LE_GAME_ERR_OUT_OF_MANA")
+    end },
+}
+for _, case in ipairs(WITHOUT) do
+    local session = world(case[2])
+    local status = reader().Status()
+    assert(status.strategy == nil and status.verified == false,
+        'with the mana secret and ' .. case[1] .. ', no strategy is at work')
+    assert(status.state == "no strategy works: the mana cannot be read",
+        'the state line must say that the mana cannot be read when ' .. case[1])
+    assert(status.detail ~= nil and status.detail:find("A: the mana is hidden", 1, true) ~= nil,
+        'the detail must say why strategy A is out when ' .. case[1] .. ', not "' .. tostring(status.detail) .. '"')
+    assert(status.detail ~= nil and status.detail:find("C: ", 1, true) ~= nil,
+        'the detail must say why strategy C is out when ' .. case[1] .. ', not "' .. tostring(status.detail) .. '"')
+    local has, why = reader().HasAnswer("OUT_OF_MANA")
+    assert(has == false and why == "the mana cannot be read: no strategy works",
+        'the out-of-mana line must have no answer when ' .. case[1])
+    has, why = reader().HasAnswer("LOW_MANA")
+    assert(has == false and why == "the mana cannot be read: no strategy works",
+        'and the low mana line must have no answer when ' .. case[1])
+    session.player.inCombat = true
+    session:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
+    assert(reader().TakeFailedCast() == false, 'a failed cast is no answer when ' .. case[1])
+end
+print('ok - with no strategy available the reader reports no answer, and says why')
+
+-- The combat question is read through a type check and a protected call.
+-- A function that raises costs the answer and nothing else.
+game = world()
+game.player.inCombat = true
+InCombatLockdown = function() error("not ready") end
+game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
+assert(reader().TakeFailedCast() == false, 'a raising InCombatLockdown answers nothing')
