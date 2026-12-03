@@ -13,12 +13,20 @@
 -- apart; the two seconds are the limit the specification sets.
 --
 -- The end of a cast. Five events end a cast of the player: a stop, an
--- interrupt, a failure, a quiet failure, and a success. Each one clears
--- the record, so a cast that ended leaves nothing a later start could
--- match. None of them sends a line. An interrupted resurrection sends
--- no correction, and the next cast start sends a new line, as every
--- cast start does: the monitor keeps no episode and no memory of an
--- earlier line.
+-- interrupt, a failure, a quiet failure, and a success. Each one ends
+-- the cast it names. No line goes out for an ended cast: an interrupted
+-- resurrection sends no correction, and the next cast start sends a
+-- new line, as every cast start does.
+--
+-- The check on a waiting line. A line that waits for its turn is
+-- checked again before it goes out, as every line is. The resurrecting
+-- line is still true while the cast that raised it is the cast in
+-- progress. The monitor holds that cast from its start until an end
+-- event names it. So a cast that ends inside the wait drops the waiting
+-- line on the next tick, with the reason, and the group never reads
+-- "Resurrecting" of a cast that is over. A press on another spell
+-- during the cast does not end the line: the client sends that cast
+-- and fails it at once, and the end event names the other cast.
 --
 -- The spells. A resurrection is known by its spell ID. The list holds
 -- the five of the specification: Resurrection, Redemption, Ancestral
@@ -86,6 +94,11 @@ end
 -- starts.
 local record = nil
 
+-- The cast in progress: the plain cast ID of the last cast that started
+-- for the player, from its start until an end event names it. It is nil
+-- when no cast is proven to be in progress.
+local inProgress = nil
+
 -- The time between the cast sent and the cast start, in seconds.
 local WINDOW = 2.0
 
@@ -138,12 +151,18 @@ local function targetName()
     return plainText(ask(UnitName, "target"))
 end
 
--- Raises the line with the name in place of %t.
-local function raise(recipient)
+-- Raises the line with the name in place of %t. The request carries the
+-- check of a waiting line: the line is still true while the cast that
+-- raised it is the cast in progress, and the check answers false with
+-- the reason once an end event ended that cast.
+local function raise(recipient, castID)
     local name = plainText(recipient)
     if name == nil then name = targetName() or "a group member" end
     local text = ns.GetSetting("resurrectMessage"):gsub("%%t", function() return name end)
-    ns.Announcer.Request("RESURRECT", text)
+    ns.Announcer.Request("RESURRECT", text, function()
+        if inProgress == castID then return true end
+        return false, "the cast has ended"
+    end)
 end
 
 -- The player sent a cast. The record is the cast of the moment: a cast
@@ -157,22 +176,41 @@ local function onCastSent(recipient, castID, spellID)
 end
 
 -- The player started a cast. The record has served its purpose: no
--- other start belongs to the cast it kept. The line goes out when the
--- cast is the one that was sent.
+-- other start belongs to the cast it kept. The cast in progress is the
+-- cast that started now, and the line goes out when the cast is the one
+-- that was sent.
 local function onCastStarted(castID, spellID)
     local sent = record
     record = nil
+    inProgress = plain(castID)
     if sent == nil then return end
     if GetTime() - sent.at > WINDOW then return end
-    if plain(castID) ~= sent.castID or plain(spellID) ~= sent.spellID then return end
+    if inProgress ~= sent.castID or plain(spellID) ~= sent.spellID then return end
     if not isResurrection(sent.spellID) then return end
-    raise(sent.recipient)
+    raise(sent.recipient, sent.castID)
 end
 
--- The events that end a cast. Each one clears the record, so a cast
--- that ended leaves nothing that a later start could match. No line
--- goes out for an ended cast: an interrupted resurrection sends no
--- correction.
+-- Whether an end event ends a held cast: it names the cast, or its cast
+-- ID is hidden, and then the monitor cannot tell which cast ended.
+local function ends(heldID, id)
+    return id == nil or heldID == nil or heldID == id
+end
+
+-- A cast of the player ended, however it ended. The event ends the cast
+-- it names, so it takes the record of a cast that was sent and the
+-- cast in progress when the cast ID is theirs. A hidden cast ID ends
+-- both, because a line is kept only while its cast is proven to be in
+-- progress. Nothing goes out.
+local function onCastEnded(castID)
+    local id = plain(castID)
+    if record and ends(record.castID, id) then record = nil end
+    if ends(inProgress, id) then inProgress = nil end
+end
+
+-- The events that end a cast. Each one ends the cast it names, so a
+-- cast that ended leaves nothing that a later start could match, and
+-- the waiting line of that cast is dropped. No line goes out for an
+-- ended cast: an interrupted resurrection sends no correction.
 local ENDS_CAST = {
     UNIT_SPELLCAST_STOP = true,
     UNIT_SPELLCAST_INTERRUPTED = true,
@@ -198,6 +236,6 @@ events:SetScript("OnEvent", function(_, event, unit, first, second, third)
     elseif event == "UNIT_SPELLCAST_START" then
         onCastStarted(first, second)
     elseif ENDS_CAST[event] then
-        record = nil
+        onCastEnded(first)
     end
 end)

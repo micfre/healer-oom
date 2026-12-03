@@ -145,6 +145,24 @@ assert(lastDrop().reason == "it is no longer true" and lastDrop().at == 0.5,
     'the line must be dropped on the first poll, with its reason')
 print('ok - a waiting line is dropped when it is no longer true')
 
+-- A check may name the reason. A monitor knows why its line stopped
+-- being true, and the reason of the last dropped line is kept for the
+-- status block: the check answers false and the reason. A check that
+-- answers false alone leaves the reason of the Announcer.
+game = world()
+raise("DEATH", "Healer has died.")
+game:Advance(0.5)
+raise("RESURRECT", "Resurrecting %t.", function() return false, "the cast has ended" end)
+game:Advance(0.5)
+assert(#game.chat.sent == 1 and lastDrop().kind == "RESURRECT"
+    and lastDrop().reason == "the cast has ended" and lastDrop().at == 1.0,
+    'a check that answers false with a reason must have that reason kept, not "' .. tostring(lastDrop().reason) .. '"')
+raise("LOW_MANA", "Healer is low mana.", function() return false end)
+game:Advance(0.5)
+assert(#game.chat.sent == 1 and lastDrop().kind == "LOW_MANA" and lastDrop().reason == "it is no longer true",
+    'a check that answers false alone must leave the reason of the Announcer')
+print('ok - a check may name the reason of its dropped line, and the Announcer keeps it')
+
 -- Priority when several lines wait: death first, then out of mana, then
 -- resurrecting, then low mana. Each row is one pair, written with the
 -- lower priority first so that the order of raising decides nothing. A

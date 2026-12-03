@@ -440,6 +440,19 @@ assert(#game.chat.sent == 1 and game.chat.sent[1].text == "Resurrecting Tank." a
     'the end of another unit\'s cast must not clear the record of the player\'s cast')
 print('ok - the end of another unit\'s cast clears nothing')
 
+-- An end event ends the cast it names. The end of another cast of the
+-- player leaves the record of the cast that was sent, and the start of
+-- that cast sends the line.
+game = world()
+castSent(game, "Tank", "cast-1", RESURRECTION)
+castEnded(game, "UNIT_SPELLCAST_SUCCEEDED", "cast-9", 2061)
+game:Advance(1)
+castStarted(game, "cast-1", RESURRECTION)
+game:Advance(0.5)
+assert(#game.chat.sent == 1 and game.chat.sent[1].text == "Resurrecting Tank." and game.chat.sent[1].at == 1.5,
+    'the end of another cast must not clear the record of the cast that was sent')
+print('ok - the end of another cast of the player clears nothing')
+
 -- A build without one of the cast events still loads, because every
 -- registration goes through a protected call. The other events stay
 -- registered, and a resurrection still sends its line.
@@ -475,14 +488,16 @@ print('ok - stop, interrupt, failure, and success send no correction line')
 
 -- Every cast start sends again. The monitor keeps no episode and no
 -- memory of an earlier line, so a second attempt is heard: the first
--- cast is interrupted, and the second, a second and a half later, sends
--- its line three seconds after the first, as the spacing of the
--- Announcer wants. A third cast after the second succeeded sends a
--- third line. Each line names the player of its own cast.
+-- line goes out, the first cast is interrupted, and the second, a
+-- second and a half after the first, sends its line three seconds
+-- after the first, as the spacing of the Announcer wants. A third cast
+-- after the second succeeded sends a third line. Each line names the
+-- player of its own cast.
 game = world()
 resurrect(game, "Tank", "cast-1")
+game:Advance(1)
 castEnded(game, "UNIT_SPELLCAST_INTERRUPTED", "cast-1", RESURRECTION)
-game:Advance(1.5)
+game:Advance(0.5)
 resurrect(game, "Rogue", "cast-2")
 game:Advance(3.5)
 castEnded(game, "UNIT_SPELLCAST_SUCCEEDED", "cast-2", RESURRECTION)
@@ -502,14 +517,16 @@ print('ok - a new cast start sends again, three seconds after the last line')
 -- for every cast, and thirty seconds do not hold it: five resurrections
 -- in a row, three seconds apart, are five lines in twelve and a half
 -- seconds. The spacing of three seconds between any two lines holds.
+-- Each cast succeeds after its line went out.
 game = world()
 local ATTEMPTS = {
     { "Tank", 0.5 }, { "Tank", 3.5 }, { "Tank", 6.5 }, { "Tank", 9.5 }, { "Tank", 12.5 },
 }
 for index, attempt in ipairs(ATTEMPTS) do
     resurrect(game, attempt[1], "cast-" .. index)
+    game:Advance(1)
     castEnded(game, "UNIT_SPELLCAST_SUCCEEDED", "cast-" .. index, RESURRECTION)
-    game:Advance(3)
+    game:Advance(2)
 end
 sent = game.chat.sent
 assert(#sent == 5, 'five casts must send five lines in thirty seconds, not ' .. #sent)
@@ -548,6 +565,77 @@ assert(#game.chat.sent == 2 and dropped ~= nil and dropped.kind == "LOW_MANA"
     and dropped.reason == "it waited longer than three seconds" and dropped.at == 4.0,
     'the low mana line must stay in the queue until it is too old, and be dropped at 4.0')
 print('ok - a resurrection request clears no waiting line')
+
+-- A waiting resurrecting line is checked again before it goes out, as
+-- every line is. The line is still true while the cast that raised it
+-- is the cast in progress. Here the out-of-mana line goes out first,
+-- the resurrection cast starts behind it, and the cast ends inside the
+-- wait, however it ends. On the next tick the line is dropped with its
+-- reason, and nothing is sent later: no line, and no correction. Each
+-- row is one of the five events that end a cast.
+for _, event in ipairs(ENDING_EVENTS) do
+    local game = world(nil, function(w) w.mana.secret = false end)
+    HealerOOM.Announcer.Request("OUT_OF_MANA", "Healer is OOM.")
+    game:Advance(0.5)
+    resurrect(game, "Tank", "cast-1")
+    assert(#game.chat.sent == 1, 'the resurrecting line must wait behind the out-of-mana line, before ' .. event)
+    castEnded(game, event, "cast-1", RESURRECTION)
+    game:Advance(0.5)
+    local dropped = HealerOOM.Announcer.LastDrop()
+    assert(#game.chat.sent == 1 and dropped ~= nil and dropped.kind == "RESURRECT"
+        and dropped.text == "Resurrecting Tank." and dropped.reason == "the cast has ended" and dropped.at == 1.0,
+        'a waiting resurrecting line whose cast ended by ' .. event .. ' must be dropped on the next tick, with the reason, not "'
+            .. tostring(dropped and dropped.reason) .. '"')
+    game:Advance(60)
+    assert(#game.chat.sent == 1 and #game.printed == 0 and #game.chat.addonSent == 0,
+        'after ' .. event .. ' ended the cast, nothing may be sent later: no line and no correction')
+end
+print('ok - a waiting resurrecting line is dropped with "the cast has ended" when its cast ends inside the wait')
+
+-- The same wait with the cast still in progress sends the line three
+-- seconds after the out-of-mana line, at 3.5, as today: the group
+-- hears of the resurrection while the cast runs, and nothing is
+-- dropped.
+game = world(nil, function(w) w.mana.secret = false end)
+HealerOOM.Announcer.Request("OUT_OF_MANA", "Healer is OOM.")
+game:Advance(0.5)
+resurrect(game, "Tank", "cast-1")
+game:Advance(3.0)
+sent = game.chat.sent
+assert(#sent == 2 and sent[2].text == "Resurrecting Tank." and sent[2].at == 3.5,
+    'a waiting resurrecting line whose cast is still in progress must go out at 3.5, not ' .. tostring(sent[2] and sent[2].at))
+assert(HealerOOM.Announcer.LastDrop() == nil, 'nothing may be dropped while the cast is in progress')
+
+-- A press on another spell during the wait does not end the line. The
+-- client sends that cast and fails it at once, and the end event names
+-- the other cast. The resurrection is still the cast in progress, and
+-- its line goes out at 3.5.
+game = world(nil, function(w) w.mana.secret = false end)
+HealerOOM.Announcer.Request("OUT_OF_MANA", "Healer is OOM.")
+game:Advance(0.5)
+resurrect(game, "Tank", "cast-1")
+castSent(game, "Rogue", "cast-2", 2061)
+castEnded(game, "UNIT_SPELLCAST_FAILED_QUIET", "cast-2", 2061)
+game.player.casting = { castID = "cast-1", spellID = RESURRECTION }
+game:Advance(3.0)
+sent = game.chat.sent
+assert(#sent == 2 and sent[2].text == "Resurrecting Tank." and sent[2].at == 3.5,
+    'the end of another cast must not drop the waiting line of the cast in progress')
+print('ok - a waiting resurrecting line goes out at the 3-second mark while its cast is in progress')
+
+-- An end event whose cast ID the game hides ends the cast in progress
+-- as well. The monitor cannot tell which cast ended, and a line is kept
+-- only while its cast is proven to be in progress.
+game = world(nil, function(w) w.mana.secret = false end)
+HealerOOM.Announcer.Request("OUT_OF_MANA", "Healer is OOM.")
+game:Advance(0.5)
+resurrect(game, "Tank", "cast-1")
+castEnded(game, "UNIT_SPELLCAST_STOP", game.secret:Wrap("cast-1"), RESURRECTION)
+game:Advance(0.5)
+dropped = HealerOOM.Announcer.LastDrop()
+assert(#game.chat.sent == 1 and dropped ~= nil and dropped.kind == "RESURRECT" and dropped.reason == "the cast has ended",
+    'a hidden cast ID on an end event must end the cast in progress, and drop the waiting line')
+print('ok - a hidden cast ID on an end event ends the cast in progress')
 
 -- %t is replaced at every occurrence, in the resurrecting message only,
 -- and no other wildcard exists. A saved resurrecting message may name
