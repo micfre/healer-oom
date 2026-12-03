@@ -130,6 +130,26 @@ end
 assert(sender == "Announcer.lua", "the Announcer must be the one file that mentions the chat-send API")
 print("ok - only the Announcer mentions the chat-send API")
 
+-- The ManaReader is the only module that asks the game for the mana or
+-- listens for a failed cast. The mana comes back as a secret value, and
+-- the reader is where every value goes through the guard. Every file is
+-- scanned for the names of those services, comments included, so a read
+-- cannot slip into another module. UnitPowerPercent is on the list for
+-- the curve probe of a later ticket, which takes its place in the
+-- reader.
+local READER_APIS = {
+    "UnitPower", "UnitPowerMax", "UnitPowerPercent",
+    "issecretvalue", "GetGameMessageInfo", "UI_ERROR_MESSAGE", "InCombatLockdown",
+}
+for _, api in ipairs(READER_APIS) do
+    for _, file in ipairs(listed) do
+        local text = readAll(ADDON_DIR .. "/" .. file)
+        assert(not text:find(api, 1, true) or file == "ManaReader.lua",
+            "only the ManaReader may mention " .. api .. ", not " .. file)
+    end
+end
+print("ok - only the ManaReader mentions the services of the mana")
+
 -- The installer copies the whole folder. So the folder holds the
 -- manifest and the listed files, and nothing else: no leftover file, no
 -- library, no image. The count check also catches a listed file that is
