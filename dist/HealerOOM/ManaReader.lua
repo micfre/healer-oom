@@ -40,9 +40,14 @@
 -- before any arithmetic: issecretvalue, behind a type check and a
 -- protected call. A value is used only when the guard says it is plain.
 -- A missing guard, a failed call, or an answer that is not a boolean
--- counts as hidden. Every game function is reached through a type check
--- and a protected call, so a build without it costs that answer and
--- nothing else.
+-- counts as hidden. Strategy C touches nothing the game may hide: the
+-- type and the text of the message, the name that GetGameMessageInfo
+-- gives, the two globals, and the answer of the combat question. So C
+-- keeps its type checks and its protected calls, and needs no guard. On
+-- a client without the guard, strategy A is out and strategy C is at
+-- work. Every game function is reached through a type check and a
+-- protected call, so a build without it costs that answer and nothing
+-- else.
 --
 -- The self-test. The reader walks the list and picks the first strategy
 -- that is available. It does so on PLAYER_LOGIN and again when the
@@ -203,58 +208,49 @@ local strategyC = {
 -- global number. A name that names another error ends the question: the
 -- fallbacks are for a client that cannot answer, not for a second
 -- opinion. The number of a type moves between patches, so the reader
--- reads the global and holds no number of its own.
+-- reads the global and holds no number of its own. Nothing here can be
+-- hidden, so every value keeps its type check and needs no guard.
 local OUT_OF_MANA = "ERR_OUT_OF_MANA"
 
 local function isOutOfMana(errorType, message)
-    if hidden(errorType) then errorType = nil end
-    if hidden(message) then message = nil end
-    -- The two globals go through the guard as well: a type check cannot
-    -- tell a hidden value from a plain one, and a comparison with a
-    -- hidden value raises.
-    local text, number = ERR_OUT_OF_MANA, LE_GAME_ERR_OUT_OF_MANA
-    if hidden(text) then text = nil end
-    if hidden(number) then number = nil end
     if type(GetGameMessageInfo) == "function" and type(errorType) == "number" then
         local name = ask(GetGameMessageInfo, errorType)
-        if not hidden(name) and type(name) == "string" then
+        if type(name) == "string" then
             return name == OUT_OF_MANA
         end
     end
-    if type(text) == "string" and type(message) == "string" then
-        return message == text
+    if type(ERR_OUT_OF_MANA) == "string" and type(message) == "string" then
+        return message == ERR_OUT_OF_MANA
     end
-    if type(number) == "number" and type(errorType) == "number" then
-        return errorType == number
+    if type(LE_GAME_ERR_OUT_OF_MANA) == "number" and type(errorType) == "number" then
+        return errorType == LE_GAME_ERR_OUT_OF_MANA
     end
     return false
 end
 
 -- The first of the three ways to know the error that this client has,
--- or nil when it has none. A hidden global is no way.
+-- or nil when it has none.
 local function wayToKnow()
     if type(GetGameMessageInfo) == "function" then return "GetGameMessageInfo" end
-    local text, number = ERR_OUT_OF_MANA, LE_GAME_ERR_OUT_OF_MANA
-    if not hidden(text) and type(text) == "string" then return "ERR_OUT_OF_MANA" end
-    if not hidden(number) and type(number) == "number" then return "LE_GAME_ERR_OUT_OF_MANA" end
+    if type(ERR_OUT_OF_MANA) == "string" then return "ERR_OUT_OF_MANA" end
+    if type(LE_GAME_ERR_OUT_OF_MANA) == "number" then return "LE_GAME_ERR_OUT_OF_MANA" end
     return nil
 end
 
--- Strategy C needs the guard, the combat question, and one way to know
--- the error.
+-- Strategy C needs the combat question and one way to know the error.
+-- It touches nothing the game may hide, so it needs no guard: on a
+-- client without the guard, strategy A is out and strategy C is at work.
 function strategyC.available()
-    if guard() == nil then return false end
     if type(ask(InCombatLockdown)) ~= "boolean" then return false end
     return wayToKnow() ~= nil
 end
 
 -- The message of the moment. The combat question is asked here and
--- nowhere else, because only this moment matters.
+-- nowhere else, because only this moment matters. An answer that is
+-- not true is not combat: an absent function, a raise, or another value.
 local function hearCast(errorType, message)
     if current ~= strategyC then return end
-    local inCombat = ask(InCombatLockdown)
-    if hidden(inCombat) then return end
-    if inCombat ~= true then return end
+    if ask(InCombatLockdown) ~= true then return end
     if not isOutOfMana(errorType, message) then return end
     local now = GetTime()
     if strategyC.lastAnswerAt ~= nil and now - strategyC.lastAnswerAt < SIXTY_SECONDS then return end
@@ -290,7 +286,6 @@ end
 
 -- What keeps strategy C from working, in a few words, for the report.
 function strategyC.why()
-    if guard() == nil then return "the client has no secret guard" end
     if type(InCombatLockdown) ~= "function" then return "the client has no combat question" end
     if type(ask(InCombatLockdown)) ~= "boolean" then return "the game does not say whether you are in combat" end
     return "the client has no way to name the error"

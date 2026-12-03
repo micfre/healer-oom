@@ -111,13 +111,38 @@ for _, case in ipairs(HIDDEN) do
 end
 print('ok - strategy A needs both numbers plain, and answers nothing otherwise')
 
--- The guard itself may be absent. Without it, nothing can be proven
--- plain, and the reader has no strategy at all.
-game = world(function(w) w:RemoveApi("issecretvalue") end)
-game.mana.secret = false
-assert(reader().Status().strategy == nil, 'without the secret guard, no strategy is at work')
-assert(reader().AtLeast(26) == nil, 'without the secret guard, no predicate has an answer')
-print('ok - without the secret guard, no strategy is at work')
+-- The guard itself may be absent. Without it nothing can be proven
+-- plain, so strategy A is out, even when the numbers are plain. Strategy
+-- C touches nothing the game may hide: the type and the text of the
+-- message, the name, the two globals, and the combat answer. So C is at
+-- work as usual, and a failed cast in combat still sends the line. No
+-- predicate has an answer.
+game = world(function(w)
+    w.mana.secret = false
+    w:RemoveApi("issecretvalue")
+    w.player.inCombat = true
+end)
+local status = reader().Status()
+assert(status.strategy == "C" and status.verified == false,
+    'without the secret guard, strategy C must be at work, not ' .. tostring(status.strategy))
+assert(reader().AtLeast(26) == nil and reader().AboveZero() == nil,
+    'without the secret guard, no predicate has an answer, even with plain numbers')
+game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
+game:Advance(0.5)
+assert(#game.chat.sent == 1 and game.chat.sent[1].text == "Healer is OOM." and game.chat.sent[1].at == 0.5,
+    'without the secret guard, a failed cast in combat must still send the line, at 0.5')
+-- The report names the guard as what keeps strategy A out. The detail
+-- is written when no strategy works, so the combat question goes too.
+game = world(function(w)
+    w:RemoveApi("issecretvalue")
+    w:RemoveApi("InCombatLockdown")
+end)
+status = reader().Status()
+assert(status.strategy == nil and status.detail ~= nil
+    and status.detail:find("A: the client has no secret guard", 1, true) ~= nil
+    and status.detail:find("C: the client has no combat question", 1, true) ~= nil,
+    'without the guard and the combat question, the detail must name both, not "' .. tostring(status.detail) .. '"')
+print('ok - without the secret guard, strategy A is out and strategy C works as usual')
 
 -- Strategy A never touches a secret number. The mana is secret by
 -- default, so the world of every login is the one that must stay quiet:
@@ -262,21 +287,6 @@ assert(reader().TakeFailedCast() == false, 'the old number must stop working whe
 game:Fire("UI_ERROR_MESSAGE", 77, "Not enough mana")
 assert(reader().TakeFailedCast() == true, 'and the new number must work')
 print('ok - the global number LE_GAME_ERR_OUT_OF_MANA is the last fallback')
-
--- The globals go through the guard as well. A type check cannot tell a
--- hidden value from a plain one, and a comparison with a hidden value
--- raises. A hidden global text is skipped without raising, and the
--- number takes over.
-game = world(function(w) w:RemoveApi("GetGameMessageInfo") end)
-game.player.inCombat = true
-ERR_OUT_OF_MANA = game.secret:Wrap("Not enough mana")
-game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, "Not enough mana")
-assert(reader().TakeFailedCast() == true, 'a hidden global text must be skipped, and the number must answer')
-LE_GAME_ERR_OUT_OF_MANA = game.secret:Wrap(15)
-game:Advance(60)
-game:Fire("UI_ERROR_MESSAGE", 15, "Not enough mana")
-assert(reader().TakeFailedCast() == false, 'with the text and the number hidden, no way is left, and nothing raises')
-print('ok - strategy C raises nothing when a global of the error is hidden')
 
 -- A payload of the wrong type raises nothing. It is no answer when no
 -- way can read it, and the name needs only the type.
