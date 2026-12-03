@@ -53,7 +53,8 @@
 -- The self-test. The reader walks the list and picks the first strategy
 -- that is available. It does so on PLAYER_LOGIN and again when the
 -- player leaves combat, PLAYER_REGEN_ENABLED, because a patch or a realm
--- rule can change what the game hides. The status block and the probe
+-- rule can change what the game hides. It does so on request as well:
+-- the probe command calls SelfTest(). The status block and the probe
 -- command read what the reader found: the strategy at work, whether it
 -- is verified, and a state line.
 --
@@ -734,7 +735,9 @@ local STRATEGIES = {
     strategyC,
 }
 
--- The self-test: the first available strategy is the one at work.
+-- The self-test: the first available strategy is the one at work. The
+-- reader runs it at login, when the player leaves combat, and on
+-- request: the probe command calls this function.
 function Reader.SelfTest()
     tested = true
     current = nil
