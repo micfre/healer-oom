@@ -367,3 +367,142 @@ session:Fire("PLAYER_UNGHOST")
 assert(HealerOOM.Context.Evaluate("RESURRECT").gates[7].ok == true,
     'a ghost who comes back is alive again, and the other lines pass gate 7')
 print('ok - gate 7: every line but the death line fails while the player is dead')
+
+-- Gate 8, the channel: Party needs a group, and reaches the subgroup of a
+-- raid. Raid needs a raid. A custom channel needs membership in the named
+-- channel.
+local session = world()
+assert(answer().gates[8].ok == true, 'the Party channel is available in a party')
+session = world({ groupType = "RAID" })
+session.group:SetRaid(8)
+assert(answer().gates[8].ok == true, 'the Party channel is available in a raid, where it reaches the subgroup')
+session = world({ channel = "RAID" })
+local result = answer()
+assert(result.gates[8].ok == false and result.reason == "the Raid channel is not available: you are not in a raid",
+    'the Raid channel must fail gate 8 in a party')
+session = world({ channel = "RAID", groupType = "RAID" })
+session.group:SetRaid(8)
+assert(answer().gates[8].ok == true, 'the Raid channel is available in a raid')
+session = world({ channel = "CUSTOM", customChannel = "healercd" })
+result = answer()
+assert(result.gates[8].ok == false
+    and result.reason == "the custom channel is not available: you are not in the channel healercd",
+    'a custom channel must fail gate 8 while the player is not in it')
+session.chat:Join("healercd")
+assert(answer().gates[8].ok == true, 'a custom channel is available once the player is in it')
+session.chat:Leave("healercd")
+assert(answer().gates[8].ok == false, 'a custom channel fails gate 8 again once the player leaves it')
+result = HealerOOM.Context.Evaluate("DEATH")
+session = world({ channel = "CUSTOM" })
+result = answer()
+assert(result.gates[8].ok == false and result.reason == "the custom channel is not available: it has no name",
+    'a custom channel without a name must fail gate 8')
+session = world()
+session.group:SetSolo()
+assert(answer().gates[2].ok == false and answer().gates[8].ok == false,
+    'on their own, the player is in no group, and so the Party channel is not available either')
+print('ok - gate 8: Party needs a group, Raid needs a raid, and a custom channel needs membership')
+
+-- Gate 8, the chat lockdown: the addon drops its line itself when the game
+-- blocks addon chat, and sends again when the lockdown ends.
+session = world()
+session.chat.lockdown = true
+result = answer()
+assert(result.gates[8].ok == false and result.firstFailing == 8
+    and result.reason == "the game blocks addon chat: the chat lockdown is on",
+    'the chat lockdown must fail gate 8')
+session.chat.lockdown = false
+assert(answer().allowed == true, 'the lines may go out again when the lockdown ends')
+
+-- Gate 8, the restriction state for chat: above zero, the line is dropped.
+-- Zero is inactive, one is activating, and two is active.
+for _, state in ipairs({ 1, 2 }) do
+    session = world()
+    session.chat.restriction = state
+    result = answer()
+    assert(result.gates[8].ok == false and result.firstFailing == 8
+        and result.reason == "the game restricts addon chat: the restriction state is " .. state,
+        'the restriction state ' .. state .. ' must fail gate 8')
+end
+session = world()
+session.chat.restriction = 0
+assert(answer().allowed == true, 'the restriction state zero must pass gate 8')
+print('ok - gate 8: the chat lockdown and a restriction state above zero fail the gate')
+
+-- A build without the lockdown check, or without the restriction state,
+-- cannot say that addon chat is free. The gate fails, and the reason says
+-- so: the addon never guesses.
+session = world(nil, function(w) w:RemoveApi("C_ChatInfo.InChatMessagingLockdown") end)
+result = answer()
+assert(result.gates[8].ok == false and result.reason == "the game does not say whether the chat lockdown is on",
+    'a missing lockdown check must fail gate 8, and the reason must say so')
+session = world(nil, function(w) w:RemoveApi("C_RestrictedActions") end)
+result = answer()
+assert(result.gates[8].ok == false and result.reason == "the game does not say whether addon chat is restricted",
+    'a missing restriction API must fail gate 8, and the reason must say so')
+print('ok - gate 8: a missing lockdown check or restriction API fails the gate with a reason')
+
+-- Every gate fails in the order of the specification, and the first failing
+-- gate is the one reported. The walk starts in a world where every gate
+-- that can fail does fail for the out-of-mana line, and fixes one gate at
+-- a time, from the first to the last. After each fix, the gates from the
+-- next one on still fail, and the next one is reported. Gate 9 is not
+-- evaluated until the mana reader exists, so it never fails in the walk.
+session = ADDON()
+session.player.role = "TANK"
+session.group:SetSolo()
+session.instance:Enter("pvp", "Warsong Gulch")
+session:Login({ enabled = false, groupType = "RAID", onlyInInstance = true, channel = "CUSTOM", customChannel = "healercd" })
+session:Fire("PLAYER_DEAD")
+local function step(number, reason)
+    local result = HealerOOM.Context.Evaluate("OUT_OF_MANA")
+    assert(result.allowed == false and result.firstFailing == number and result.reason == reason,
+        'gate ' .. number .. ' must be the first failing gate, with the reason: ' .. reason)
+    local still = failing(result)
+    assert(#still == 9 - number and still[1] == number,
+        'the gates ' .. number .. ' to 8 must still fail, not ' .. table.concat(still, ","))
+end
+step(1, "the master switch is off")
+HealerOOM.SetSetting("enabled", true)
+step(2, "you are not in a group")
+session.group:SetParty(3)
+step(3, "the group type is Raid, and you are not in a raid")
+session.group:SetRaid(8)
+step(4, "your assigned role is TANK, not Healer")
+session.player.role = "HEALER"
+session:Fire("GROUP_ROSTER_UPDATE")
+step(5, "you are in a battleground")
+session.instance:Leave()
+step(6, "the only-in-instance option is on, and you are not in an instance")
+HealerOOM.SetSetting("onlyInInstance", false)
+step(7, "you are dead")
+session:Fire("PLAYER_ALIVE")
+step(8, "the custom channel is not available: you are not in the channel healercd")
+session.chat:Join("healercd")
+print('ok - every gate fails in the order of the specification, and the first failing gate is the one reported')
+
+-- Gate 9 asks the mana reader, which a later ticket builds. Until then it
+-- is not evaluated for a mana line: it blocks nothing, and its reason says
+-- why. A line that is not a mana line passes it. Every line passes every
+-- gate in the world of the walk at the end.
+local result = HealerOOM.Context.Evaluate("OUT_OF_MANA")
+assert(result.gates[9].ok == nil and result.gates[9].reason == "not evaluated yet: the mana reader is not built",
+    'gate 9 must hold a clear place for the mana reader')
+assert(result.allowed == true and result.firstFailing == nil,
+    'a gate that is not evaluated blocks nothing: the out-of-mana line may go out')
+assert(HealerOOM.Context.Evaluate("LOW_MANA").gates[9].ok == nil, 'gate 9 holds the place for the low mana line too')
+assert(HealerOOM.Context.Evaluate("DEATH").gates[9].ok == true, 'the death line does not need the mana reader')
+assert(HealerOOM.Context.Evaluate("RESURRECT").allowed == true and HealerOOM.Context.Evaluate("DEATH").allowed == true,
+    'every line passes every gate in the world of the walk at the end')
+
+-- The answer lists the nine gates by name, in the order of the
+-- specification.
+local names = {}
+for index, gate in ipairs(result.gates) do
+    assert(gate.n == index, 'gate ' .. index .. ' must carry its number')
+    names[index] = gate.name
+end
+assert(#result.gates == 9, 'the answer must list nine gates, not ' .. #result.gates)
+assert(table.concat(names, "|") == "switches|group|group type|role|battleground and arena|only in instance|alive|channel|mana reader",
+    'the gates must be named and ordered as the specification lists them')
+print('ok - the answer lists the nine gates by name, in the order of the specification')

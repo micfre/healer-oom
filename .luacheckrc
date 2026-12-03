@@ -26,4 +26,6 @@ globals = {
     "C_PvP",
     "GetChannelName",
     "C_ChatInfo",
+    "C_RestrictedActions",
+    "Enum",
 }

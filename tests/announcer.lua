@@ -181,6 +181,81 @@ for _, pair in ipairs(PAIRS) do
 end
 print('ok - the priority is death, then out of mana, then resurrecting, then low mana')
 
+-- A line is dropped, never queued, with a recorded reason when the channel
+-- is not available, under lockdown, with the restriction state above zero,
+-- or when the game refuses the send. The lockdown and the restriction
+-- state are answers of the simulation, not enforcement: the recorder
+-- shows that the addon dropped its line itself. Each row is one reason,
+-- with the saved settings, the knob, and how the knob goes back to
+-- normal. After the drop the world heals, the clock runs, and a new
+-- request goes out on the next poll: the dropped line never came back,
+-- and the Announcer still works.
+local DROPS = {
+    { "the channel is not available",
+        { channel = "RAID" }, function() end,
+        "the Raid channel is not available: you are not in a raid",
+        function(g) HealerOOM.SetSetting("channel", "PARTY") end },
+    { "the chat lockdown is on",
+        {}, function(g) g.chat.lockdown = true end,
+        "the game blocks addon chat: the chat lockdown is on",
+        function(g) g.chat.lockdown = false end },
+    { "the restriction state is activating",
+        {}, function(g) g.chat.restriction = 1 end,
+        "the game restricts addon chat: the restriction state is 1",
+        function(g) g.chat.restriction = 0 end },
+    { "the restriction state is active",
+        {}, function(g) g.chat.restriction = 2 end,
+        "the game restricts addon chat: the restriction state is 2",
+        function(g) g.chat.restriction = 0 end },
+    { "the game refuses the send and fires the blocked event",
+        {}, function(g) g.chat.refuse = "blocked" end,
+        "the game refused the send",
+        function(g) g.chat.refuse = false end },
+    { "the game refuses the send and fires the forbidden event",
+        {}, function(g) g.chat.refuse = "forbidden" end,
+        "the game refused the send",
+        function(g) g.chat.refuse = false end },
+    { "the game refuses the send and raises",
+        {}, function(g) g.chat.refuse = "error" end,
+        "the game refused the send",
+        function(g) g.chat.refuse = false end },
+}
+for _, case in ipairs(DROPS) do
+    local game = world(case[2])
+    case[3](game)
+    raise("DEATH", "Healer has died.")
+    game:Advance(0.5)
+    assert(#game.chat.sent == 0, 'a line must not go out when ' .. case[1])
+    local dropped = lastDrop()
+    assert(dropped ~= nil and dropped.kind == "DEATH" and dropped.text == "Healer has died.",
+        'the drop must be recorded with its kind and its line, when ' .. case[1])
+    assert(dropped.reason == case[4] and dropped.at == 0.5,
+        'the drop must carry the reason "' .. case[4] .. '" at 0.5, when ' .. case[1] .. ', not "'
+            .. tostring(dropped.reason) .. '"')
+    case[5](game)
+    game:Advance(10)
+    assert(#game.chat.sent == 0, 'a dropped line is never queued again: nothing may come when ' .. case[1])
+    raise("DEATH", "Healer has died.")
+    game:Advance(0.5)
+    assert(#game.chat.sent == 1 and game.chat.sent[1].at == 11.0,
+        'after the world heals, a new request must go out on the next poll, when ' .. case[1])
+end
+print('ok - a line is dropped, never queued, with a reason: no channel, lockdown, restriction, refused send')
+
+-- A build without the chat-send function drops the line with a reason, and
+-- sends again when the function comes back. The lockdown check stays, so
+-- gate 8 passes and the send itself is what fails.
+local game = world(nil, function(w) w:RemoveApi("C_ChatInfo.SendChatMessage") end)
+raise("DEATH", "Healer has died.")
+game:Advance(0.5)
+assert(#game.chat.sent == 0 and lastDrop().reason == "this client cannot send addon chat",
+    'a missing chat-send function must drop the line with its reason, not "' .. tostring(lastDrop().reason) .. '"')
+game:RestoreApi("C_ChatInfo.SendChatMessage")
+raise("DEATH", "Healer has died.")
+game:Advance(0.5)
+assert(#game.chat.sent == 1 and game.chat.sent[1].at == 1.0, 'the line goes out again once the function is back')
+print('ok - a missing chat-send function drops the line with a reason')
+
 -- The sweep over every session of the suite: no line went to Say or to
 -- any chat type but the three channels, and no addon message went out.
 for index, session in ipairs(SESSIONS) do

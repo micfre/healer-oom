@@ -181,6 +181,45 @@ local function instanceFacts(facts)
     facts.inArena = arenaByType or pvpSays("IsArena")
 end
 
+-- Gate 8. The channel is available, and the game does not block addon
+-- chat: the chat lockdown is off, and the restriction state for chat is
+-- zero. A check that the client cannot make fails the gate, and the
+-- reason says so: the addon never guesses.
+local function gateChannel()
+    local available, reason = Context.ChannelAvailable()
+    if not available then return false, reason end
+
+    local lockdown = nil
+    if type(C_ChatInfo) == "table" then lockdown = C_ChatInfo.InChatMessagingLockdown end
+    local blocked = ask(lockdown)
+    if blocked == true then return false, "the game blocks addon chat: the chat lockdown is on" end
+    if blocked ~= false then return false, "the game does not say whether the chat lockdown is on" end
+
+    local chatType = nil
+    if type(Enum) == "table" and type(Enum.AddOnRestrictionType) == "table" then
+        chatType = Enum.AddOnRestrictionType.Chat
+    end
+    local state = nil
+    if type(C_RestrictedActions) == "table" and type(chatType) == "number" then
+        state = ask(C_RestrictedActions.GetAddOnRestrictionState, chatType)
+    end
+    if type(state) ~= "number" then return false, "the game does not say whether addon chat is restricted" end
+    if state > 0 then return false, "the game restricts addon chat: the restriction state is " .. state end
+    return true
+end
+
+-- Gate 9. For mana lines, the mana reader has an answer. The reader comes
+-- with a later ticket, and until then this gate is not evaluated: it
+-- answers nil, which blocks nothing, and the reason says why. A line
+-- that is not a mana line does not need the reader, and passes. No
+-- module raises a mana line before the reader exists.
+local function gateManaReader(announcement)
+    if announcement.mana then
+        return nil, "not evaluated yet: the mana reader is not built"
+    end
+    return true
+end
+
 -- The gates in the order of the specification. Each takes the
 -- announcement and the facts of the moment, and answers true, or false
 -- and the reason.
@@ -192,6 +231,8 @@ local GATES = {
     { name = "battleground and arena", check = gateInstance },
     { name = "only in instance", check = gateOnlyInInstance },
     { name = "alive", check = gateAlive },
+    { name = "channel", check = gateChannel },
+    { name = "mana reader", check = gateManaReader },
 }
 
 -- The channel of the settings, and whether it can be used now. Party
@@ -224,10 +265,12 @@ end
 -- The answer of Context for one announcement kind: a key of
 -- ns.ANNOUNCEMENTS. The answer is a table for the Announcer, the status
 -- block, and the status command:
---   allowed      true when every gate passes
+--   allowed      true when no gate fails
 --   firstFailing the number of the first gate that fails, or nil
 --   reason       the reason of that gate, or nil
---   gates        every gate in order: { n, name, ok, reason }
+--   gates        every gate in order: { n, name, ok, reason }; ok is true
+--                when the gate passes, false when it fails, and nil when
+--                it is not evaluated, with the reason in the last two cases
 --   role, groupSize, instanceType, channel   the facts the status block shows
 function Context.Evaluate(kind)
     local announcement = ns.ANNOUNCEMENTS[kind]
