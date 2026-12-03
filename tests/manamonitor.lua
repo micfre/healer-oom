@@ -456,6 +456,56 @@ game:Advance(0.5)
 assert(game.mana.reads - before == 5, 'the crossing poll must ask five reads, not ' .. (game.mana.reads - before))
 print('ok - a poll asks only for the predicates it needs')
 
+-- Under strategy C the group hears "Healer is OOM." after a failed cast,
+-- on the poll after the message, and only in combat. The mana is secret,
+-- so the knobs of the mana mean nothing here: no low mana line ever
+-- comes, and the zero-mana rule cannot be checked. The monitor raises the
+-- line once per heard cast, and the reader hears one cast in sixty
+-- seconds, so that is the rhythm of the lines.
+game = world(nil, function(w) w.mana.secret = true end)
+game.player.inCombat = true
+game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
+assert(#game.chat.sent == 0, 'the line must wait for the poll')
+game:Advance(0.5)
+sent = game.chat.sent
+assert(#sent == 1 and sent[1].text == OOM and sent[1].type == "PARTY" and sent[1].at == 0.5,
+    'a failed cast in combat must send "Healer is OOM." on the next poll, at 0.5')
+game:Advance(30)
+game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
+game:Advance(30)
+game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
+game:Advance(0.5)
+sent = game.chat.sent
+assert(#sent == 2 and sent[2].at == 61.0,
+    'a cast thirty seconds after the first is not heard, and one sixty seconds after it is: the next line comes at 61.0')
+game.player.inCombat = false
+game:Advance(60)
+game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
+game.mana.current = 1000
+game:Advance(30)
+assert(#game.chat.sent == 2, 'out of combat a failed cast sends nothing, and no low mana line ever comes under strategy C')
+assert(#game.printed == 0, 'the addon must print nothing')
+print('ok - under strategy C a failed cast in combat sends "Healer is OOM." on the next poll')
+
+-- The check of that line stays true for its poll only. The next poll
+-- cannot know whether the mana is still out. A failed cast right after
+-- another line waits for the three seconds between two lines, and on the
+-- next poll the line is no longer true: it is dropped, and never sent.
+game = world(nil, function(w) w.mana.secret = true end)
+game.player.inCombat = true
+HealerOOM.Announcer.Request("RESURRECT", "Resurrecting %t.")
+game:Advance(0.5)
+game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
+game:Advance(0.5)
+assert(#game.chat.sent == 1, 'the out-of-mana line must wait for the three seconds')
+game:Advance(0.5)
+local dropped = HealerOOM.Announcer.LastDrop()
+assert(#game.chat.sent == 1 and dropped.kind == "OUT_OF_MANA" and dropped.reason == "it is no longer true" and dropped.at == 1.5,
+    'the line must be dropped on the next poll, at 1.5, with the reason')
+game:Advance(10)
+assert(#game.chat.sent == 1, 'and it must never go out')
+print('ok - under strategy C the check of the line stays true for its poll only')
+
 -- The sweep over every session of the suite: no line went to Say or to
 -- any chat type but the three channels, no addon message went out, and
 -- nothing was printed.
