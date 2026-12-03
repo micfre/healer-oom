@@ -650,3 +650,177 @@ for _, case in ipairs(NO_ANSWER) do
         'with ' .. case[1] .. ', the page must show the version constant of Core')
 end
 print('ok - the page shows the macro text and the version, from the manifest or from Core')
+
+-- The status block. While the page is shown, it says what the addon does
+-- and which gate fails. Its lines are the texts of the Status row under
+-- its label and its note. Each scenario opens the page the way the
+-- options window does and reads the block the way the player does.
+local function statusLines()
+    local found = texts(rowByLabel("Status"))
+    local lines = {}
+    for index = 3, #found do lines[#lines + 1] = found[index] end
+    return lines
+end
+local function statusLine(prefix)
+    for _, line in ipairs(statusLines()) do
+        if line:sub(1, #prefix) == prefix then return line end
+    end
+    return nil
+end
+local function assertLine(prefix, expected)
+    local line = statusLine(prefix)
+    assert(line == expected, 'the status block must say "' .. expected .. '", not "' .. tostring(line) .. '"')
+end
+
+-- A healer in a party of five in the open world, on a client that hides
+-- the mana: strategy C is at work, every gate passes for three of the
+-- four lines, and the low mana line has no answer.
+game = world()
+game:ShowPage(page())
+assertLine("Mana reader: ", "Mana reader: strategy C: failed casts only; the zero-mana rule does not apply")
+assertLine("Role: ", "Role: Healer")
+assertLine("Group type: ", "Group type: Party")
+assertLine("Group: ", "Group: a party of 5")
+assertLine("Instance type: ", "Instance type: none")
+assertLine("Channel: ", "Channel: Party")
+assertLine("First failing gate: ",
+    "First failing gate: 9, mana reader: strategy C sees failed casts only: the low mana line has no answer")
+-- With the low mana announcement off, that line is not waited for, and
+-- every gate passes for the lines that are on.
+game = world({ announceLowMana = false })
+game:ShowPage(page())
+assert(statusLine("First failing gate: ") == nil, 'no line may be reported when every gate passes')
+assertLine("Every gate passes: ", "Every gate passes: the lines can go out")
+-- On a client that shows the mana numbers, strategy A is at work and
+-- every gate passes for all four lines.
+game = world(nil, function(w) w.mana.secret = false end)
+game:ShowPage(page())
+assertLine("Mana reader: ", "Mana reader: strategy A: the game shows the mana numbers")
+assertLine("Every gate passes: ", "Every gate passes: the lines can go out")
+-- With no strategy at all, the reader says why, and both mana lines
+-- fail gate 9.
+game = world(nil, function(w) w:RemoveApi("InCombatLockdown") end)
+game:ShowPage(page())
+assertLine("Mana reader: ",
+    "Mana reader: no strategy works: the mana cannot be read (A: the mana is hidden; C: the client has no combat question)")
+assertLine("First failing gate: ", "First failing gate: 9, mana reader: the mana cannot be read: no strategy works")
+print('ok - the status block names the strategy and the state of the mana reader, and the gate that fails')
+
+-- The first failing gate, for each gate of the specification, with its
+-- reason. Each row is one world: what it changes, the gate that fails,
+-- and the line the player reads. The reasons are the reasons of
+-- Context.
+local GATE_WORLDS = {
+    { "the master switch is off", { enabled = false }, nil,
+        "First failing gate: 1, switches: the master switch is off" },
+    { "the player is on their own", nil, function(g) g.group:SetSolo() end,
+        "First failing gate: 2, group: you are not in a group" },
+    { "the group type is Raid and the player is in a party", { groupType = "RAID" }, nil,
+        "First failing gate: 3, group type: the group type is Raid, and you are not in a raid" },
+    { "the role is Tank", nil, function(g) g.player.role = "TANK" end,
+        "First failing gate: 4, role: your assigned role is TANK, not Healer" },
+    { "the player is in a battleground", nil, function(g) g.instance:Enter("pvp", "Warsong Gulch") end,
+        "First failing gate: 5, battleground and arena: you are in a battleground" },
+    { "the only-in-instance option is on in the open world", { onlyInInstance = true }, nil,
+        "First failing gate: 6, only in instance: the only-in-instance option is on, and you are not in an instance" },
+    { "the player is dead", nil, function(g)
+        g.player.dead = true
+        g:Fire("PLAYER_DEAD")
+    end, "First failing gate: 7, alive: you are dead" },
+    { "the chat lockdown is on", nil, function(g) g.chat.lockdown = true end,
+        "First failing gate: 8, channel: the game blocks addon chat: the chat lockdown is on" },
+}
+for _, entry in ipairs(GATE_WORLDS) do
+    game = world(entry[2])
+    if entry[3] then entry[3](game) end
+    game:ShowPage(page())
+    assertLine("First failing gate: ", entry[4])
+end
+-- Every announcement off is a gate that fails too: nothing is waited for.
+game = world({
+    announceLowMana = false, announceOutOfMana = false, announceDeath = false, announceResurrect = false,
+})
+game:ShowPage(page())
+assertLine("First failing gate: ", "First failing gate: 1, switches: every announcement is off")
+-- An announcement that is off is not reported: with the low mana line
+-- off under strategy C, the other lines all pass.
+game = world({ announceLowMana = false })
+game.player.role = "DAMAGER"
+game:ShowPage(page())
+assertLine("First failing gate: ", "First failing gate: 4, role: your assigned role is DAMAGER, not Healer")
+print('ok - the status block names the first failing gate, for each gate, with its reason')
+
+-- The role line. A role that is not Healer comes with the way to set
+-- it, because that is why nothing comes.
+local HOW_TO = ". To let the lines go out, set your role to Healer in the group frames."
+local ROLES = {
+    { "HEALER", "Role: Healer" },
+    { "NONE", "Role: not set" .. HOW_TO },
+    { "TANK", "Role: Tank" .. HOW_TO },
+    { "DAMAGER", "Role: Damager" .. HOW_TO },
+}
+for _, entry in ipairs(ROLES) do
+    game = world()
+    game.player.role = entry[1]
+    game:ShowPage(page())
+    assertLine("Role: ", entry[2])
+end
+-- The other facts: the group type of the settings, the shape and the
+-- size of the group, the instance type, and the channel.
+local FACTS = {
+    { "a raid of eight under Full Party", { groupType = "FULL_PARTY" }, function(g) g.group:SetRaid(8) end,
+        "Group type: Full Party", "Group: a raid of 8" },
+    { "a party of two under Raid", { groupType = "RAID" }, function(g) g.group:SetParty(2) end,
+        "Group type: Raid", "Group: a party of 2" },
+    { "no group", nil, function(g) g.group:SetSolo() end, "Group type: Party", "Group: none" },
+}
+for _, entry in ipairs(FACTS) do
+    game = world(entry[2])
+    entry[3](game)
+    game:ShowPage(page())
+    assertLine("Group type: ", entry[4])
+    assertLine("Group: ", entry[5])
+end
+local PLACES = {
+    { "the open world", function(g) g.instance:Leave() end, "Instance type: none" },
+    { "a dungeon", function(g) g.instance:Enter("party", "The Deadmines") end, "Instance type: party" },
+    { "a raid instance", function(g) g.instance:Enter("raid", "Molten Core") end, "Instance type: raid" },
+    { "an arena", function(g) g.instance:Enter("arena", "Nagrand Arena") end, "Instance type: arena" },
+    { "a battleground", function(g) g.instance:Enter("pvp", "Warsong Gulch") end, "Instance type: pvp" },
+}
+for _, entry in ipairs(PLACES) do
+    game = world()
+    entry[2](game)
+    game:ShowPage(page())
+    assertLine("Instance type: ", entry[3])
+end
+game = world({ channel = "RAID", groupType = "RAID" })
+game.group:SetRaid(8)
+game:ShowPage(page())
+assertLine("Channel: ", "Channel: Raid")
+game = world({ channel = "CUSTOM", customChannel = "healercd" })
+game:ShowPage(page())
+assertLine("Channel: ", "Channel: Custom (healercd)")
+print('ok - the status block names the role, with the way to set it, the group, the instance, and the channel')
+
+-- The block follows the world while the page is shown: it is written
+-- again on every poll, and not only when the page opens. A role change
+-- shows on the next poll. While the page is hidden, nothing is written:
+-- the block keeps its last text until the page is shown again.
+game = world()
+game:ShowPage(page())
+assertLine("Role: ", "Role: Healer")
+game.player.role = "TANK"
+game:Advance(0.5)
+assertLine("Role: ", "Role: Tank" .. HOW_TO)
+assertLine("First failing gate: ", "First failing gate: 4, role: your assigned role is TANK, not Healer")
+game:HidePage(page())
+game.player.role = "HEALER"
+game:Advance(2)
+assertLine("Role: ", "Role: Tank" .. HOW_TO)
+assertLine("First failing gate: ", "First failing gate: 4, role: your assigned role is TANK, not Healer")
+game:ShowPage(page())
+assertLine("Role: ", "Role: Healer")
+assertLine("First failing gate: ",
+    "First failing gate: 9, mana reader: strategy C sees failed casts only: the low mana line has no answer")
+print('ok - the status block refreshes on every poll while the page is shown, and not while it is hidden')

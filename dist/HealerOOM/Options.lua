@@ -56,7 +56,8 @@ local MACRO_ROW = 58
 local BUTTON_Y = -38
 local BUTTON_ROW = 66
 local STATUS_LINES = 9
-local STATUS_ROW = 18 + STATUS_LINES * 16 + 6
+local STATUS_PITCH = 30
+local STATUS_ROW = 18 + STATUS_LINES * STATUS_PITCH + 6
 local CHECK_X = 0
 local TEXT_X = 36
 local NOTE_Y = -18
@@ -79,6 +80,15 @@ local CHANNELS = {
 local GROUP_TYPES = {
     { "Party", "PARTY" }, { "Full Party", "FULL_PARTY" }, { "Raid", "RAID" },
 }
+
+-- What the roles of the game are called on the page.
+local ROLE_NAMES = { HEALER = "Healer", TANK = "Tank", DAMAGER = "Damager", NONE = "not set" }
+
+-- The announcements in the order of their priority, for the status block.
+local KINDS = { "DEATH", "OUT_OF_MANA", "RESURRECT", "LOW_MANA" }
+
+-- The lines of the status block, in order.
+local READER, ROLE, GROUP_TYPE, GROUP, INSTANCE, CHANNEL, GATE = 1, 3, 4, 5, 6, 7, 8
 
 -- The atlas of the thumb of the client's own sliders. The slider is
 -- built by hand, without a Blizzard template, and takes the same thumb.
@@ -134,6 +144,9 @@ local dropdowns = {}
 -- The name box of a custom channel: the row it sits on, the box, its
 -- label, and a flag for the moments the page sets its text.
 local channelName = nil
+
+-- The texts of the status block, in the order of its lines.
+local statusLines = {}
 
 -- Makes a frame of a widget type on the first template the build has,
 -- through protected calls: a template the build lacks makes CreateFrame
@@ -348,6 +361,25 @@ local function syncChannelName()
     end
 end
 
+-- Calls a game function through a type check and a protected call, and
+-- answers its first value, or nil when the function is absent, when it
+-- raises, or when it answers nothing.
+local function ask(fn, ...)
+    if type(fn) ~= "function" then return nil end
+    local ok, value = pcall(fn, ...)
+    if not ok then return nil end
+    return value
+end
+
+-- The text of a value among the choices of a drop-down, or "unknown"
+-- for a value that is not there.
+local function nameOf(choices, value)
+    for _, choice in ipairs(choices) do
+        if choice[2] == value then return choice[1] end
+    end
+    return "unknown"
+end
+
 -- Names the saved value of a drop-down: the button builds its menu
 -- again, which puts the label on the selection, and a text shows the
 -- name of the value.
@@ -357,11 +389,7 @@ local function showDropdown(entry)
             pcall(entry.button.GenerateMenu, entry.button)
         end
     elseif entry.text ~= nil then
-        local value = ns.GetSetting(entry.setting)
-        for _, choice in ipairs(entry.choices) do
-            if choice[2] == value then entry.text:SetText(choice[1]) return end
-        end
-        entry.text:SetText("")
+        entry.text:SetText(nameOf(entry.choices, ns.GetSetting(entry.setting)))
     end
 end
 
@@ -419,6 +447,92 @@ local function sync()
     syncChannelName()
 end
 
+-- The first gate that fails, over the announcements that are switched
+-- on. Each of them goes through Context. The smallest number of a gate
+-- that fails for one of them is the one reported, with the reason of
+-- the first announcement that fails it, so that a gate about the world
+-- comes before a gate about one line. An announcement the player
+-- switched off is not waited for and does not count. The facts of the
+-- moment, which are the same for every line, come back in facts.
+local function firstFailing(facts)
+    local Context = ns.Context
+    if type(Context) ~= "table" or type(Context.Evaluate) ~= "function" then return "unknown" end
+    local on = {}
+    for _, kind in ipairs(KINDS) do
+        if ns.GetSetting(ns.ANNOUNCEMENTS[kind].switch) == true then on[#on + 1] = kind end
+    end
+    if #on == 0 then return "1, switches: every announcement is off" end
+    local first = nil
+    for _, kind in ipairs(on) do
+        local answer = Context.Evaluate(kind)
+        facts.role, facts.groupSize, facts.instanceType = answer.role, answer.groupSize, answer.instanceType
+        local number = answer.firstFailing
+        if number ~= nil and (first == nil or number < first.number) then
+            first = { number = number, name = answer.gates[number].name, reason = answer.reason }
+        end
+    end
+    if first == nil then return nil end
+    return first.number .. ", " .. first.name .. ": " .. first.reason
+end
+
+-- The role line. A player whose role is not Healer reads how to set it.
+local function roleLine(role)
+    local line = "Role: " .. (ROLE_NAMES[role] or "unknown")
+    if role ~= "HEALER" then
+        line = line .. ". To let the lines go out, set your role to Healer in the group frames."
+    end
+    return line
+end
+
+-- The group line: the shape of the group of the moment and its size.
+local function groupLine(size)
+    if ask(IsInGroup) ~= true then return "Group: none" end
+    local shape = "a party"
+    if ask(IsInRaid) == true then shape = "a raid" end
+    if type(size) == "number" then return "Group: " .. shape .. " of " .. size end
+    return "Group: " .. shape
+end
+
+-- The channel line names the channel of the settings, and the name of
+-- a custom channel with it.
+local function channelLine()
+    local channel = ns.GetSetting("channel")
+    if channel == "CUSTOM" then
+        return "Channel: Custom (" .. ns.GetSetting("customChannel") .. ")"
+    end
+    return "Channel: " .. nameOf(CHANNELS, channel)
+end
+
+-- Writes the status block from what the modules answer: the mana
+-- reader, Context, and the Announcer. A module that is missing costs
+-- its line and nothing else. The page calls this when it is shown and
+-- on every poll while it is shown, and never while it is hidden.
+local function refreshStatus()
+    local facts = {}
+    local failing = firstFailing(facts)
+
+    local state, detail = "not loaded", nil
+    local reader = ns.ManaReader
+    if type(reader) == "table" and type(reader.Status) == "function" then
+        local status = reader.Status()
+        state, detail = status.state, status.detail
+    end
+    local line = "Mana reader: " .. tostring(state)
+    if detail ~= nil then line = line .. " (" .. tostring(detail) .. ")" end
+    statusLines[READER]:SetText(line)
+    statusLines[ROLE]:SetText(roleLine(facts.role))
+    statusLines[GROUP_TYPE]:SetText("Group type: " .. nameOf(GROUP_TYPES, ns.GetSetting("groupType")))
+    statusLines[GROUP]:SetText(groupLine(facts.groupSize))
+    local instance = facts.instanceType
+    statusLines[INSTANCE]:SetText("Instance type: " .. (type(instance) == "string" and instance or "unknown"))
+    statusLines[CHANNEL]:SetText(channelLine())
+    if failing == nil then
+        statusLines[GATE]:SetText("Every gate passes: the lines can go out")
+    else
+        statusLines[GATE]:SetText("First failing gate: " .. failing)
+    end
+end
+
 -- Builds the page: a hidden canvas under UIParent, named for the
 -- category, with the height of its content for the scroll frame of
 -- the options window. The rows come in the order of the specification,
@@ -452,7 +566,15 @@ local function build()
     local manual = row(MACRO_ROW, "Manual announce",
         "Put this text in a macro to send the out-of-mana line with a key press:")
     text(manual.frame, GameFontHighlight, TEXT_X, BOX_Y):SetText(MACRO_TEXT)
-    row(STATUS_ROW, "Status", "What the addon does now, and which gate fails. It refreshes while the page is open.")
+    local status = row(STATUS_ROW, "Status",
+        "What the addon does now, and which gate fails. It refreshes while the page is open.")
+    for index = 1, STATUS_LINES do
+        local y = NOTE_Y - STATUS_PITCH * index
+        local field = text(status.frame, GameFontHighlight, TEXT_X, y, true)
+        field:SetWordWrap(true)
+        field:SetHeight(STATUS_PITCH - 4)
+        statusLines[index] = field
+    end
     local defaults = row(BUTTON_ROW, "Defaults",
         "The button asks for a second click, then puts every setting back to its default.")
     local shown = text(defaults.frame, GameFontHighlight)
@@ -460,6 +582,12 @@ local function build()
     shown:SetPoint("LEFT", defaults.frame, "TOPLEFT", TEXT_X + 132, BUTTON_Y - 11)
     layout()
     sync()
+
+    page.OnRefresh = function()
+        sync()
+        refreshStatus()
+    end
+    page:SetScript("OnShow", refreshStatus)
 end
 
 -- Registers the page. The canvas category is made once: a second
@@ -512,4 +640,11 @@ events:SetScript("OnEvent", function(_, event, addOnName)
     elseif event == "PLAYER_LOGIN" then
         setup()
     end
+end)
+
+-- The status block follows the world while the page is shown: it is
+-- written again on every poll. While the page is hidden, nothing is
+-- computed for it.
+ns.OnPoll(function()
+    if page ~= nil and page:IsShown() then refreshStatus() end
 end)
