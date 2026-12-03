@@ -6,13 +6,14 @@ The addon is open source under GPL-3.0-or-later. See [LICENSE](LICENSE).
 
 ## Status
 
-The addon is under construction. This repository holds the foundation and the first three lines:
+The addon is under construction. This repository holds the foundation and the four lines:
 
 - The addon installs and loads on the Forever client, with the manifest of the specification.
 - The addon keeps one set of settings for all characters of the account. Every setting starts at its default, and a wrong or old saved value falls back to its default.
 - The addon sends "Healer is low mana." and "Healer is OOM." to the group when the healer's mana falls under its threshold, each once per episode, in combat and out of combat. It never reads the secret mana number to do it. It asks the game yes-or-no questions when the game shows the numbers, and it listens for a failed cast when the game hides them.
 - The addon sends "Healer has died." to the group when a healer dies in a group that matches the group type, outside a battleground. Every gate of the specification stands between a line and the chat, and the Announcer is the one module that sends.
-- The options page, the `/oom` command, and the resurrecting line come with the next tickets.
+- The addon sends "Resurrecting <name>." to the group when the healer starts a resurrection cast on another player. The name comes from the cast. When the game hides the name, the line names the dead player who is the target, or it says "a group member". An interrupted cast sends no correction.
+- The options page and the `/oom` command come with the next tickets.
 
 The addon is not validated in the game. Nobody has run it in a Forever client yet.
 
