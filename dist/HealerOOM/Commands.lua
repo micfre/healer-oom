@@ -64,6 +64,107 @@ local function setMaster(on)
     end
 end
 
+-- The kind of the announcement that the status command evaluates. The
+-- out-of-mana line is the manual announce's line and the one mana line
+-- that every strategy can answer, so its first failing gate is the one
+-- the player can act on.
+local STATUS_KIND = "OUT_OF_MANA"
+
+local CHANNEL_NAMES = { PARTY = "Party", RAID = "Raid", CUSTOM = "Custom" }
+local GROUP_TYPE_NAMES = { PARTY = "Party", FULL_PARTY = "Full Party", RAID = "Raid" }
+local ROLE_NAMES = { HEALER = "Healer", TANK = "Tank", DAMAGER = "Damager", NONE = "not set" }
+
+local function nameOf(names, value)
+    return names[value] or "unknown"
+end
+
+local function onOff(value)
+    if value == true then return "on" end
+    return "off"
+end
+
+-- Calls a game function through a type check and a protected call, and
+-- answers its first value, or nil when it is absent or raises.
+local function ask(fn, ...)
+    if type(fn) ~= "function" then return nil end
+    local ok, value = pcall(fn, ...)
+    if not ok then return nil end
+    return value
+end
+
+-- The role line. A player whose role is not Healer reads how to set it,
+-- because that is why no line goes out.
+local function roleLine(role)
+    local line = "role: " .. nameOf(ROLE_NAMES, role)
+    if role ~= "HEALER" then
+        line = line .. ". To let the lines go out, set your role to Healer in the group frames."
+    end
+    say(line)
+end
+
+-- The group line: the shape of the group of the moment and its size.
+local function groupLine(size)
+    if ask(IsInGroup) ~= true then
+        say("group: none")
+        return
+    end
+    local shape = "a party"
+    if ask(IsInRaid) == true then shape = "a raid" end
+    if type(size) == "number" then
+        say("group: " .. shape .. " of " .. size)
+    else
+        say("group: " .. shape)
+    end
+end
+
+-- The settings, one fact per line, read through the getter.
+local function printSettings()
+    say("master switch: " .. onOff(ns.GetSetting("enabled")))
+    say("channel: " .. nameOf(CHANNEL_NAMES, ns.GetSetting("channel")))
+    local custom = ns.GetSetting("customChannel")
+    if custom == "" then custom = "none" end
+    say("custom channel: " .. custom)
+    say("group type: " .. nameOf(GROUP_TYPE_NAMES, ns.GetSetting("groupType")))
+    say("only in an instance: " .. onOff(ns.GetSetting("onlyInInstance")))
+    say("announce in arenas: " .. onOff(ns.GetSetting("announceInArenas")))
+    say("low mana announcement: " .. onOff(ns.GetSetting("announceLowMana")))
+    say("out of mana announcement: " .. onOff(ns.GetSetting("announceOutOfMana")))
+    say("death announcement: " .. onOff(ns.GetSetting("announceDeath")))
+    say("resurrecting announcement: " .. onOff(ns.GetSetting("announceResurrect")))
+    say("low mana threshold: " .. ns.GetSetting("lowManaThreshold") .. "%")
+    say("out of mana threshold: " .. ns.GetSetting("oomThreshold") .. "%")
+    say('low mana message: "' .. ns.GetSetting("lowManaMessage") .. '"')
+    say('out of mana message: "' .. ns.GetSetting("oomMessage") .. '"')
+    say('death message: "' .. ns.GetSetting("deathMessage") .. '"')
+    say('resurrecting message: "' .. ns.GetSetting("resurrectMessage") .. '"')
+end
+
+-- status: every setting, the facts of Context, and the first failing
+-- gate, or that every gate passes.
+local function printStatus()
+    printSettings()
+    local Context = ns.Context
+    if type(Context) ~= "table" or type(Context.Evaluate) ~= "function" then
+        say("the gates are unknown: the Context module is not loaded")
+        return
+    end
+    local answer = Context.Evaluate(STATUS_KIND)
+    roleLine(answer.role)
+    groupLine(answer.groupSize)
+    local instance = answer.instanceType
+    say("instance: " .. (type(instance) == "string" and instance or "unknown"))
+    if answer.allowed then
+        say("every gate passes: the lines can go out")
+        return
+    end
+    local gate = answer.gates[answer.firstFailing]
+    if gate == nil then
+        say("first failing gate: unknown")
+        return
+    end
+    say("first failing gate: " .. answer.firstFailing .. ", " .. gate.name .. ": " .. tostring(answer.reason))
+end
+
 -- Runs the word of the command. The rest of the line may be nil, empty,
 -- or padded with spaces, and the word matches without case.
 local function run(rest)
@@ -78,6 +179,8 @@ local function run(rest)
         setMaster(true)
     elseif word == "off" then
         setMaster(false)
+    elseif word == "status" then
+        printStatus()
     else
         say('unknown word "' .. word .. '". Type /oom help for the words.')
     end
