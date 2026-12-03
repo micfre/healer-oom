@@ -23,6 +23,7 @@ local DIRECTIVES = {
 -- adds its name here, at its place in the order, and the manifest.
 local FILES = {
     "Core.lua",
+    "Context.lua",
 }
 
 local function readAll(path)

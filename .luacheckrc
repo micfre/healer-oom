@@ -18,4 +18,8 @@ globals = {
     "CreateFrame",
     "C_Timer",
     "GetTime",
+    "UnitGroupRolesAssigned",
+    "IsInGroup",
+    "IsInRaid",
+    "GetNumGroupMembers",
 }

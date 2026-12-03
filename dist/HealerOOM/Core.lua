@@ -43,6 +43,30 @@ ns.CHANNELS = { PARTY = true, RAID = true, CUSTOM = true }
 ns.GROUP_TYPES = { PARTY = true, FULL_PARTY = true, RAID = true }
 ns.LOW_MANA_THRESHOLD = { min = 5, max = 50, step = 5 }
 ns.OOM_THRESHOLD = { min = 1, max = 5, step = 1 }
+
+-- The four announcements the addon can report to the group, keyed by
+-- their kind. Each names its switch and its message in the saved table,
+-- and whether it is a mana line. The priority is the order in which
+-- waiting lines go out: death first, then out of mana, then
+-- resurrecting, then low mana.
+ns.ANNOUNCEMENTS = {
+    DEATH = {
+        kind = "DEATH", name = "death", priority = 1, mana = false,
+        switch = "announceDeath", message = "deathMessage",
+    },
+    OUT_OF_MANA = {
+        kind = "OUT_OF_MANA", name = "out of mana", priority = 2, mana = true,
+        switch = "announceOutOfMana", message = "oomMessage",
+    },
+    RESURRECT = {
+        kind = "RESURRECT", name = "resurrecting", priority = 3, mana = false,
+        switch = "announceResurrect", message = "resurrectMessage",
+    },
+    LOW_MANA = {
+        kind = "LOW_MANA", name = "low mana", priority = 4, mana = true,
+        switch = "announceLowMana", message = "lowManaMessage",
+    },
+}
 local SWITCHES = {
     enabled = true,
     onlyInInstance = true,
