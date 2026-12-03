@@ -88,7 +88,7 @@ local ROLE_NAMES = { HEALER = "Healer", TANK = "Tank", DAMAGER = "Damager", NONE
 local KINDS = { "DEATH", "OUT_OF_MANA", "RESURRECT", "LOW_MANA" }
 
 -- The lines of the status block, in order.
-local READER, ROLE, GROUP_TYPE, GROUP, INSTANCE, CHANNEL, GATE = 1, 3, 4, 5, 6, 7, 8
+local READER, EXACT, ROLE, GROUP_TYPE, GROUP, INSTANCE, CHANNEL, GATE = 1, 2, 3, 4, 5, 6, 7, 8
 
 -- The atlas of the thumb of the client's own sliders. The slider is
 -- built by hand, without a Blizzard template, and takes the same thumb.
@@ -503,6 +503,16 @@ local function channelLine()
     return "Channel: " .. nameOf(CHANNELS, channel)
 end
 
+-- Turns the switch of the exact percent in the mana reader. While the
+-- page is shown, the reader searches for the exact percent on every
+-- poll; while the page is hidden, nothing is searched.
+local function setPageShown(shown)
+    local reader = ns.ManaReader
+    if type(reader) == "table" and type(reader.SetPageShown) == "function" then
+        reader.SetPageShown(shown)
+    end
+end
+
 -- Writes the status block from what the modules answer: the mana
 -- reader, Context, and the Announcer. A module that is missing costs
 -- its line and nothing else. The page calls this when it is shown and
@@ -511,15 +521,21 @@ local function refreshStatus()
     local facts = {}
     local failing = firstFailing(facts)
 
-    local state, detail = "not loaded", nil
+    local state, detail, percent = "not loaded", nil, nil
     local reader = ns.ManaReader
     if type(reader) == "table" and type(reader.Status) == "function" then
         local status = reader.Status()
         state, detail = status.state, status.detail
     end
+    if type(reader) == "table" and type(reader.ExactPercent) == "function" then
+        percent = reader.ExactPercent()
+    end
     local line = "Mana reader: " .. tostring(state)
     if detail ~= nil then line = line .. " (" .. tostring(detail) .. ")" end
     statusLines[READER]:SetText(line)
+    line = "Exact mana: no answer"
+    if type(percent) == "number" then line = "Exact mana: " .. percent .. "%" end
+    statusLines[EXACT]:SetText(line)
     statusLines[ROLE]:SetText(roleLine(facts.role))
     statusLines[GROUP_TYPE]:SetText("Group type: " .. nameOf(GROUP_TYPES, ns.GetSetting("groupType")))
     statusLines[GROUP]:SetText(groupLine(facts.groupSize))
@@ -587,7 +603,11 @@ local function build()
         sync()
         refreshStatus()
     end
-    page:SetScript("OnShow", refreshStatus)
+    page:SetScript("OnShow", function()
+        setPageShown(true)
+        refreshStatus()
+    end)
+    page:SetScript("OnHide", function() setPageShown(false) end)
 end
 
 -- Registers the page. The canvas category is made once: a second

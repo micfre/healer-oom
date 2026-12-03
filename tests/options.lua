@@ -824,3 +824,50 @@ assertLine("Role: ", "Role: Healer")
 assertLine("First failing gate: ",
     "First failing gate: 9, mana reader: strategy C sees failed casts only: the low mana line has no answer")
 print('ok - the status block refreshes on every poll while the page is shown, and not while it is hidden')
+
+-- The exact percent. The line shows the exact mana in percent, by the
+-- binary search of the mana reader, and it is computed only while the
+-- page is shown: the page turns the switch of the reader on when it is
+-- shown and off when it is hidden. One search runs per poll, two a
+-- second, under the four the specification allows. The count of the
+-- reads of the mana shows what was asked: with the page hidden, ten
+-- polls ask the two thresholds only, 20 reads; with the page shown at
+-- 50 percent, a poll asks the two thresholds and one search of six
+-- questions, 8 reads.
+game = world(nil, function(w) w.mana.secret = false end)
+local function reads(during)
+    local before = game.mana.reads
+    game:Advance(during)
+    return game.mana.reads - before
+end
+assert(reads(5) == 20, 'with the page hidden, ten polls must run no search: 20 reads, not ' .. reads(0))
+game:ShowPage(page())
+assertLine("Exact mana: ", "Exact mana: no answer")
+assert(reads(0.5) == 8, 'the first poll with the page shown must run one search: 8 reads, not ' .. reads(0))
+assertLine("Exact mana: ", "Exact mana: 50%")
+assert(reads(5) == 80, 'then one search per poll and never more: ten polls ask 80 reads, not ' .. reads(0))
+-- The percent is the floor of 100 times the mana over the maximum, and
+-- the line follows the mana on the next poll. The maximum is 100000.
+local PERCENTS = {
+    { 12345, "Exact mana: 12%" }, { 99999, "Exact mana: 99%" }, { 100000, "Exact mana: 100%" },
+    { 1, "Exact mana: 0%" }, { 0, "Exact mana: 0%" }, { 25999, "Exact mana: 25%" },
+    { 26000, "Exact mana: 26%" }, { 33000, "Exact mana: 33%" },
+}
+for _, entry in ipairs(PERCENTS) do
+    game.mana.current = entry[1]
+    game:Advance(1)
+    assertLine("Exact mana: ", entry[2])
+end
+-- Hidden again, the search stops at once: no read beyond the predicates
+-- of the monitor.
+game:HidePage(page())
+assert(reads(5) == 20, 'with the page hidden again, no search may run: 20 reads in ten polls, not ' .. reads(0))
+-- Under strategy C no predicate has an answer, so there is no exact
+-- percent, and the page shown reads nothing.
+game = world()
+game:ShowPage(page())
+local probing = game.mana.reads
+game:Advance(5)
+assertLine("Exact mana: ", "Exact mana: no answer")
+assert(game.mana.reads == probing, 'under strategy C, the page shown must read nothing')
+print('ok - the exact percent shows only while the page is shown, one search per poll')
