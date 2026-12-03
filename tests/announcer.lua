@@ -15,9 +15,14 @@ local ADDON = dofile('tests/addon.lua')
 local SESSIONS = {}
 
 -- A healer in a party of five in the open world, logged in at time zero.
--- The poll ticks at every half second from then.
+-- The poll ticks at every half second from then. The mana is plain, so
+-- strategy A answers both mana lines and gate 9 passes for them: this
+-- suite is about the queue, not about the mana reader.
 local function world(saved, setup)
-    local game = ADDON(setup)
+    local game = ADDON(function(w)
+        w.mana.secret = false
+        if setup then setup(w) end
+    end)
     game.player.role = "HEALER"
     game.group:SetParty(5)
     game:Login(saved)

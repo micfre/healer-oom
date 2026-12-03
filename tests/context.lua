@@ -469,8 +469,9 @@ print('ok - gate 8: a missing lockdown check or restriction API fails the gate w
 -- gate is the one reported. The walk starts in a world where every gate
 -- that can fail does fail for the out-of-mana line, and fixes one gate at
 -- a time, from the first to the last. After each fix, the gates from the
--- next one on still fail, and the next one is reported. Gate 9 is not
--- evaluated until the mana reader exists, so it never fails in the walk.
+-- next one on still fail, and the next one is reported. The mana is
+-- secret in the walk, so strategy C is at work, and gate 9 passes for
+-- the out-of-mana line: it never fails in the walk.
 session = ADDON()
 session.player.role = "TANK"
 session.group:SetSolo()
@@ -504,19 +505,47 @@ step(8, "the custom channel is not available: you are not in the channel healerc
 session.chat:Join("healercd")
 print('ok - every gate fails in the order of the specification, and the first failing gate is the one reported')
 
--- Gate 9 asks the mana reader, which a later ticket builds. Until then it
--- is not evaluated for a mana line: it blocks nothing, and its reason says
--- why. A line that is not a mana line passes it. Every line passes every
--- gate in the world of the walk at the end.
+-- Gate 9 asks the mana reader whether it has an answer for the line. In
+-- the world of the walk the mana is secret, so strategy C is at work.
+-- It answers the out-of-mana line, and gate 9 passes: every gate passes
+-- for that line here. It does not answer the low mana line, and gate 9
+-- fails for that line with the reason. A line that is not a mana line
+-- does not need the reader.
 local result = HealerOOM.Context.Evaluate("OUT_OF_MANA")
-assert(result.gates[9].ok == nil and result.gates[9].reason == "not evaluated yet: the mana reader is not built",
-    'gate 9 must hold a clear place for the mana reader')
-assert(result.allowed == true and result.firstFailing == nil,
-    'a gate that is not evaluated blocks nothing: the out-of-mana line may go out')
-assert(HealerOOM.Context.Evaluate("LOW_MANA").gates[9].ok == nil, 'gate 9 holds the place for the low mana line too')
+assert(result.gates[9].ok == true and result.allowed == true and result.firstFailing == nil,
+    'under strategy C, the out-of-mana line must pass gate 9, and so every gate in the world of the walk at the end')
+result = HealerOOM.Context.Evaluate("LOW_MANA")
+assert(result.gates[9].ok == false and result.firstFailing == 9
+    and result.reason == "strategy C sees failed casts only: the low mana line has no answer",
+    'under strategy C, the low mana line must fail gate 9 with its reason, not "' .. tostring(result.reason) .. '"')
 assert(HealerOOM.Context.Evaluate("DEATH").gates[9].ok == true, 'the death line does not need the mana reader')
 assert(HealerOOM.Context.Evaluate("RESURRECT").allowed == true and HealerOOM.Context.Evaluate("DEATH").allowed == true,
-    'every line passes every gate in the world of the walk at the end')
+    'every line that is not the low mana line passes every gate in the world of the walk at the end')
+print('ok - gate 9: under strategy C, the out-of-mana line passes and the low mana line fails')
+
+-- With plain numbers, strategy A is at work, and both mana lines pass
+-- gate 9.
+session = world(nil, function(w) w.mana.secret = false end)
+assert(HealerOOM.Context.Evaluate("LOW_MANA").gates[9].ok == true
+    and HealerOOM.Context.Evaluate("OUT_OF_MANA").gates[9].ok == true,
+    'under strategy A, both mana lines must pass gate 9')
+print('ok - gate 9: under strategy A, both mana lines pass')
+
+-- With no strategy at work, no mana line has an answer, and gate 9
+-- fails for both with the reason. The death and the resurrecting lines
+-- still pass every gate: the addon is never dead.
+session = world(nil, function(w) w:RemoveApi("InCombatLockdown") end)
+for _, entry in ipairs(KINDS) do
+    local result = HealerOOM.Context.Evaluate(entry[1])
+    if entry[1] == "LOW_MANA" or entry[1] == "OUT_OF_MANA" then
+        assert(result.gates[9].ok == false and result.firstFailing == 9
+            and result.reason == "the mana cannot be read: no strategy works",
+            'with no strategy, the ' .. entry[3] .. ' line must fail gate 9 with its reason')
+    else
+        assert(result.allowed == true, 'with no strategy, the ' .. entry[3] .. ' line must still pass every gate')
+    end
+end
+print('ok - gate 9: with no strategy, both mana lines fail, and the other lines still pass')
 
 -- The answer lists the nine gates by name, in the order of the
 -- specification.
