@@ -161,8 +161,11 @@ function strategyA.state()
 end
 
 -- What keeps strategy A from working, in a few words, for the report.
+-- A client without the function is not a client that hides the mana.
 function strategyA.why()
     if guard() == nil then return "the client has no secret guard" end
+    if type(UnitPower) ~= "function" then return "the client has no UnitPower" end
+    if type(UnitPowerMax) ~= "function" then return "the client has no UnitPowerMax" end
     local mana = plainNumber(ask(UnitPower, "player", 0))
     local maximum = plainNumber(ask(UnitPowerMax, "player", 0))
     if mana == nil then return "the mana is hidden" end

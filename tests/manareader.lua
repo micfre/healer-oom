@@ -346,6 +346,27 @@ for _, case in ipairs(WITHOUT) do
 end
 print('ok - with no strategy available the reader reports no answer, and says why')
 
+-- The detail of the report names the fact a bug report needs. A client
+-- without the function is not a client that hides the mana. The detail
+-- is written when no strategy works, so the combat question goes too.
+game = world(function(w)
+    w.mana.secret = false
+    w:RemoveApi("UnitPower")
+    w:RemoveApi("InCombatLockdown")
+end)
+local detail = reader().Status().detail
+assert(detail ~= nil and detail:find("A: the client has no UnitPower", 1, true) ~= nil,
+    'without UnitPower, the detail must say so, not "' .. tostring(detail) .. '"')
+game = world(function(w)
+    w.mana.secret = false
+    w.mana.max = 0
+    w:RemoveApi("InCombatLockdown")
+end)
+detail = reader().Status().detail
+assert(detail ~= nil and detail:find("A: the maximum mana is not above zero", 1, true) ~= nil,
+    'with a maximum of zero, the detail must say so, not "' .. tostring(detail) .. '"')
+print('ok - the detail of the report names what keeps each strategy from working')
+
 -- The combat question is read through a type check and a protected call.
 -- A function that raises costs the answer and nothing else.
 game = world()
