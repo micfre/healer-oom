@@ -3,23 +3,81 @@
 --
 -- The game tells the story in two events, both for the player unit.
 -- UNIT_SPELLCAST_SENT fires when the cast goes out, and it carries the
--- recipient. UNIT_SPELLCAST_START fires when the cast bar appears. The
--- monitor keeps the recipient when the cast is sent and raises the line
--- when the cast starts. So the line names the player the game named at
--- cast sent, and a later change of the target cannot change it.
+-- recipient, the cast ID, and the spell ID. UNIT_SPELLCAST_START fires
+-- when the cast bar appears, with the cast ID and the spell ID. The
+-- monitor records the cast when it is sent and raises the line when the
+-- cast starts, when the cast ID and the spell ID are the ones it
+-- recorded and not more than two seconds passed since. So the line
+-- names the player the game named at cast sent, and a later change of
+-- the target cannot change it. The client fires the two events moments
+-- apart; the two seconds are the limit the specification sets.
+--
+-- The guard. The recipient may be a value the game hides. A hidden
+-- value is never compared, looked into, or branched on. The secret
+-- guard of the client, issecretvalue behind a type check and a
+-- protected call, says whether a value is hidden, and that is the only
+-- question asked of it. What cannot be proven plain counts as hidden: a
+-- missing guard, a failed call, or an answer that is not a boolean.
+-- The cast ID and the spell ID go through the same guard before they
+-- are compared, so a comparison never touches a hidden value.
 --
 -- %t is replaced by the name, at every occurrence, in the resurrecting
 -- message only. This module is the one place that does it.
 
 local _, ns = ...
 
--- The recipient of the cast the player sent, waiting for its start.
-local recipient = nil
+-- Whether the guard says a value is hidden. This is the one place a
+-- value the game may hide is examined, and it examines nothing but the
+-- answer of the guard.
+local function hidden(value)
+    if type(issecretvalue) ~= "function" then return true end
+    local ok, answer = pcall(issecretvalue, value)
+    if not ok or type(answer) ~= "boolean" then return true end
+    return answer
+end
+
+-- The value itself when the guard says it is plain, and nil otherwise.
+local function plain(value)
+    if hidden(value) then return nil end
+    return value
+end
+
+-- The cast the player sent and that did not start yet: the recipient,
+-- the cast ID, the spell ID, and the moment the cast was sent. The
+-- recipient is kept as the game gave it, hidden or not, because a
+-- secret may be stored; nothing asks a question of it before the cast
+-- starts.
+local record = nil
+
+-- The time between the cast sent and the cast start, in seconds.
+local WINDOW = 2.0
 
 -- Raises the line with the name in place of %t.
 local function raise(name)
     local text = ns.GetSetting("resurrectMessage"):gsub("%%t", function() return name end)
     ns.Announcer.Request("RESURRECT", text)
+end
+
+-- The player sent a cast. The record is the cast of the moment: a cast
+-- sent always replaces the one before, and a cast whose ID or spell ID
+-- is not plain leaves no record, because nothing could match it later.
+local function onCastSent(recipient, castID, spellID)
+    record = nil
+    local id, spell = plain(castID), plain(spellID)
+    if type(id) ~= "string" or type(spell) ~= "number" then return end
+    record = { recipient = recipient, castID = id, spellID = spell, at = GetTime() }
+end
+
+-- The player started a cast. The record has served its purpose: no
+-- other start belongs to the cast it kept. The line goes out when the
+-- cast is the one that was sent.
+local function onCastStarted(castID, spellID)
+    local sent = record
+    record = nil
+    if sent == nil then return end
+    if GetTime() - sent.at > WINDOW then return end
+    if plain(castID) ~= sent.castID or plain(spellID) ~= sent.spellID then return end
+    raise(sent.recipient)
 end
 
 -- Some events do not exist on a given build of the client, so every
@@ -29,11 +87,11 @@ end
 local events = CreateFrame("Frame")
 pcall(events.RegisterUnitEvent, events, "UNIT_SPELLCAST_SENT", "player")
 pcall(events.RegisterUnitEvent, events, "UNIT_SPELLCAST_START", "player")
-events:SetScript("OnEvent", function(_, event, unit, first)
+events:SetScript("OnEvent", function(_, event, unit, first, second, third)
     if unit ~= "player" then return end
     if event == "UNIT_SPELLCAST_SENT" then
-        recipient = first
-    elseif event == "UNIT_SPELLCAST_START" and recipient ~= nil then
-        raise(recipient)
+        onCastSent(first, second, third)
+    elseif event == "UNIT_SPELLCAST_START" then
+        onCastStarted(first, second)
     end
 end)

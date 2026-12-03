@@ -56,3 +56,89 @@ assert(sent[1].text == "Resurrecting Tank." and sent[1].type == "PARTY" and sent
 assert(sent[1].at == 0.5, 'the line must go out on the first poll after the cast start, at 0.5')
 assert(#game.printed == 0, 'the addon must print nothing')
 print('ok - the group hears "Resurrecting Tank." when a resurrection cast starts')
+
+-- The cast events of another unit are ignored. A party member resurrects
+-- too, and the addon of the healer says nothing about it.
+game = world()
+game.units.party1 = { exists = true, casting = { castID = "cast-9", spellID = RESURRECTION } }
+game:Fire("UNIT_SPELLCAST_SENT", "party1", "Tank", "cast-9", RESURRECTION)
+game:Fire("UNIT_SPELLCAST_START", "party1", "cast-9", RESURRECTION)
+game:Fire("UNIT_SPELLCAST_SUCCEEDED", "party1", "cast-9", RESURRECTION)
+game:Advance(1)
+assert(#game.chat.sent == 0, 'the cast of another unit must send nothing')
+print('ok - the cast events of another unit send nothing')
+
+-- A cast start raises the line only for the cast that was sent: the same
+-- cast ID and the same spell ID, and not more than two seconds later.
+-- The client fires the two events moments apart; the two seconds are the
+-- limit the specification sets. Each row is one cast start that does not
+-- match the record, and nothing goes out.
+local UNMATCHED = {
+    { "a cast start with another cast ID", function(g)
+        castSent(g, "Tank", "cast-1", RESURRECTION)
+        castStarted(g, "cast-2", RESURRECTION)
+    end },
+    { "a cast start with another spell ID", function(g)
+        castSent(g, "Tank", "cast-1", RESURRECTION)
+        castStarted(g, "cast-1", 2061)
+    end },
+    { "a cast start that no cast sent came before", function(g)
+        castStarted(g, "cast-1", RESURRECTION)
+    end },
+    { "a cast start two seconds and a half after the cast was sent", function(g)
+        castSent(g, "Tank", "cast-1", RESURRECTION)
+        g:Advance(2.5)
+        castStarted(g, "cast-1", RESURRECTION)
+    end },
+}
+for _, case in ipairs(UNMATCHED) do
+    local game = world()
+    case[2](game)
+    game:Advance(10)
+    assert(#game.chat.sent == 0 and #game.printed == 0,
+        'nothing may go out for ' .. case[1] .. ', not ' .. #game.chat.sent .. ' lines')
+end
+print('ok - a cast start with another cast ID or spell ID, after two seconds, or without a cast sent, sends nothing')
+
+-- A hidden cast ID or spell ID is no cast the monitor can match: the
+-- guard says it is hidden, and a hidden value is never compared. The
+-- simulation cannot raise on a comparison of a secret with a plain
+-- value, as its guide says, so this scenario depends on the guard in
+-- the code; it proves the outcome, that nothing goes out and nothing
+-- raises, for a hidden value in either event.
+for _, case in ipairs({
+    { "a hidden cast ID at the cast sent", function(g)
+        castSent(g, "Tank", g.secret:Wrap("cast-1"), RESURRECTION)
+        castStarted(g, "cast-1", RESURRECTION)
+    end },
+    { "a hidden spell ID at the cast sent", function(g)
+        castSent(g, "Tank", "cast-1", g.secret:Wrap(RESURRECTION))
+        castStarted(g, "cast-1", RESURRECTION)
+    end },
+    { "a hidden cast ID at the cast start", function(g)
+        castSent(g, "Tank", "cast-1", RESURRECTION)
+        castStarted(g, g.secret:Wrap("cast-1"), RESURRECTION)
+    end },
+    { "a hidden spell ID at the cast start", function(g)
+        castSent(g, "Tank", "cast-1", RESURRECTION)
+        castStarted(g, "cast-1", g.secret:Wrap(RESURRECTION))
+    end },
+}) do
+    local game = world()
+    case[2](game)
+    game:Advance(1)
+    assert(#game.chat.sent == 0, 'nothing may go out for ' .. case[1])
+end
+print('ok - a hidden cast ID or spell ID sends nothing and raises nothing')
+
+-- A cast start exactly two seconds after the cast was sent is still the
+-- cast that was sent: the limit is two seconds, and the line goes out.
+game = world()
+castSent(game, "Tank", "cast-1", RESURRECTION)
+game:Advance(2)
+castStarted(game, "cast-1", RESURRECTION)
+game:Advance(0.5)
+sent = game.chat.sent
+assert(#sent == 1 and sent[1].text == "Resurrecting Tank." and sent[1].at == 2.5,
+    'a cast start exactly two seconds after the cast was sent must send the line, at 2.5')
+print('ok - a cast start exactly two seconds after the cast was sent still sends the line')
