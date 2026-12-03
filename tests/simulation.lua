@@ -634,6 +634,18 @@ assert(GetAddOnMetadata("HealerOOM", "Nope") == nil, 'an unknown field answers n
 assert(GetAddOnMetadata("OtherAddon", "Version") == nil, 'another addon answers nil')
 print('ok - GetAddOnMetadata answers from the manifest')
 
+-- The functions of the secret system are globals of the client, and
+-- every session installs them again. A suite that takes one away in one
+-- session, game:RemoveApi("issecretvalue"), gets it back in the next.
+game:RemoveApi("issecretvalue")
+assert(issecretvalue == nil, 'RemoveApi must take issecretvalue away')
+local renewed = dofile('tests/addon.lua')()
+assert(type(issecretvalue) == "function" and issecretvalue(renewed.secret:Wrap(1)) == true,
+    'a new session must install the functions of the secret system again')
+assert(type(hasanysecretvalues) == "function" and hasanysecretvalues(renewed.secret:Wrap(1)) == true,
+    'and the rest of the secret system with them')
+print('ok - a new session installs the functions of the secret system again')
+
 -- A new session is a fresh client. The addon table and the saved table
 -- of an earlier session are gone until the game hands them over again,
 -- and every fake is a new one.
