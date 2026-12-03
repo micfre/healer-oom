@@ -46,8 +46,9 @@ for _, gate in ipairs(result.gates) do
     assert(gate.ok == true and gate.reason == nil,
         'gate ' .. gate.n .. ' must pass for a healer in a party')
 end
-assert(result.role == "HEALER" and result.groupSize == 5 and result.channel == "PARTY",
-    'the answer must carry the role, the group size, and the channel')
+assert(result.role == "HEALER" and result.groupSize == 5 and result.channel == "PARTY"
+    and result.instanceType == "none",
+    'the answer must carry the role, the group size, the instance type, and the channel')
 print('ok - every gate passes for a healer in a party of five, and no gate is reported')
 
 -- Gate 1: the master switch, and the announcement's own switch. Each of
@@ -214,3 +215,131 @@ assert(answer().gates[4].ok == false, 'every poll must read the role again')
 assert(session:Listens("ROLE_CHANGED_INFORM") and session:Listens("GROUP_ROSTER_UPDATE"),
     'the addon must listen for the role change and the group roster')
 print('ok - gate 4: the role is read again on a role change, on a new roster, and on every poll')
+
+-- Gate 5: a battleground always fails, and either answer is enough: the
+-- instance type, or C_PvP. The arena option does not open a battleground.
+local BATTLEGROUNDS = {
+    { "an instance of type pvp", function(g) g.instance:Enter("pvp", "Warsong Gulch") end },
+    { "C_PvP.IsBattleground answering true", function(g) g.pvp.battleground = true end },
+}
+for _, saved in ipairs({ {}, { announceInArenas = true }, { onlyInInstance = true } }) do
+    for _, place in ipairs(BATTLEGROUNDS) do
+        local session = world(saved)
+        place[2](session)
+        local result = answer()
+        assert(result.gates[5].ok == false and result.firstFailing == 5 and result.reason == "you are in a battleground",
+            'a battleground must fail gate 5 in ' .. place[1])
+    end
+end
+print('ok - gate 5: a battleground always fails, by its type or by C_PvP')
+
+-- An arena fails unless the arena option is on. Either answer is enough.
+local ARENAS = {
+    { "an instance of type arena", function(g) g.instance:Enter("arena", "Nagrand Arena") end },
+    { "C_PvP.IsArena answering true", function(g) g.pvp.arena = true end },
+}
+for _, place in ipairs(ARENAS) do
+    local session = world()
+    place[2](session)
+    local result = answer()
+    assert(result.gates[5].ok == false and result.firstFailing == 5
+        and result.reason == "you are in an arena, and the arena option is off",
+        'an arena must fail gate 5 while the arena option is off, in ' .. place[1])
+    session = world({ announceInArenas = true })
+    place[2](session)
+    assert(answer().gates[5].ok == true, 'the arena option must open gate 5 in ' .. place[1])
+end
+print('ok - gate 5: an arena fails until the arena option is on')
+
+-- Any other instance, and the open world, pass gate 5.
+for _, place in ipairs({
+    { "the open world", function(g) g.instance:Leave() end },
+    { "a dungeon", function(g) g.instance:Enter("party", "The Deadmines") end },
+    { "a raid instance", function(g) g.instance:Enter("raid", "Molten Core") end },
+    { "a scenario", function(g) g.instance:Enter("scenario", "A Scenario") end },
+}) do
+    local session = world()
+    place[2](session)
+    assert(answer().gates[5].ok == true, place[1] .. ' must pass gate 5')
+end
+print('ok - gate 5: the open world, a dungeon, a raid instance, and a scenario pass')
+
+-- Gate 6: the only-in-instance option. It is off by default, so the open
+-- world hears the lines. When it is on, the player must be in an
+-- instance that is not a battleground and not an arena, unless the arena
+-- option is on.
+local fresh = ADDON()
+fresh.player.role = "HEALER"
+fresh.group:SetParty(5)
+fresh:Login()
+assert(HealerOOM.Context.Evaluate("DEATH").gates[6].ok == true,
+    'the only-in-instance option is off by default, so the open world passes gate 6')
+local session = world({ onlyInInstance = true })
+local result = answer()
+assert(result.gates[6].ok == false and result.firstFailing == 6
+    and result.reason == "the only-in-instance option is on, and you are not in an instance",
+    'with the option on, the open world must fail gate 6')
+for _, place in ipairs({
+    { "a dungeon", function(g) g.instance:Enter("party", "The Deadmines") end },
+    { "a raid instance", function(g) g.instance:Enter("raid", "Molten Core") end },
+    { "a scenario", function(g) g.instance:Enter("scenario", "A Scenario") end },
+}) do
+    session = world({ onlyInInstance = true })
+    place[2](session)
+    assert(answer().allowed == true, 'with the option on, ' .. place[1] .. ' must pass every gate')
+end
+print('ok - gate 6: the option is off by default, and on it wants an instance')
+
+-- The interaction with the battleground and arena rules. With the option
+-- on, a battleground fails gate 5 first and gate 6 too. An arena fails
+-- gate 5 and gate 6 while the arena option is off, and passes both when
+-- it is on.
+session = world({ onlyInInstance = true })
+session.instance:Enter("pvp", "Warsong Gulch")
+result = answer()
+assert(result.firstFailing == 5 and result.gates[6].ok == false,
+    'a battleground fails gate 5 first and gate 6 as well')
+session = world({ onlyInInstance = true })
+session.instance:Enter("arena", "Nagrand Arena")
+result = answer()
+assert(result.firstFailing == 5 and result.gates[6].ok == false,
+    'an arena fails gate 5 and gate 6 while the arena option is off')
+session = world({ onlyInInstance = true, announceInArenas = true })
+session.instance:Enter("arena", "Nagrand Arena")
+result = answer()
+assert(result.gates[5].ok == true and result.gates[6].ok == true,
+    'the arena option opens gate 5 and gate 6 in an arena')
+print('ok - gate 6: the arena option opens the only-in-instance gate in an arena')
+
+-- A build without C_PvP still answers gate 5 from the instance type, and
+-- a build without IsInInstance still answers it from C_PvP.
+local noPvP = world(nil, function(w) w:RemoveApi("C_PvP") end)
+noPvP.instance:Enter("pvp", "Warsong Gulch")
+assert(answer().gates[5].ok == false, 'without C_PvP, a battleground of type pvp must still fail gate 5')
+local noInstance = world(nil, function(w) w:RemoveApi("IsInInstance") end)
+noInstance.pvp.battleground = true
+assert(answer().gates[5].ok == false, 'without IsInInstance, C_PvP must still fail gate 5 in a battleground')
+noInstance.pvp.battleground = false
+assert(answer().gates[5].ok == true and answer().reason ~= "you are in a battleground",
+    'without IsInInstance, the open world must pass gate 5')
+-- A build that answers neither source cannot pass the gate, and the
+-- reason says so.
+local blind = world(nil, function(w) w:RemoveApi("C_PvP"); w:RemoveApi("IsInInstance") end)
+local result = answer()
+assert(result.gates[5].ok == false and result.reason == "the game does not say whether you are in a battleground",
+    'without both sources, gate 5 must fail and say why')
+print('ok - gate 5: either the instance type or C_PvP is enough, and neither fails the gate')
+
+-- The answer carries the instance type for the status block.
+local types = {
+    { "none", function(g) g.instance:Leave() end },
+    { "party", function(g) g.instance:Enter("party", "The Deadmines") end },
+    { "arena", function(g) g.instance:Enter("arena", "Nagrand Arena") end },
+    { "pvp", function(g) g.instance:Enter("pvp", "Warsong Gulch") end },
+}
+for _, entry in ipairs(types) do
+    local session = world()
+    entry[2](session)
+    assert(answer().instanceType == entry[1], 'the answer must show the instance type ' .. entry[1])
+end
+print('ok - the answer carries the instance type')

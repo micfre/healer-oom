@@ -22,4 +22,6 @@ globals = {
     "IsInGroup",
     "IsInRaid",
     "GetNumGroupMembers",
+    "IsInInstance",
+    "C_PvP",
 }

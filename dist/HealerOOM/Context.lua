@@ -38,13 +38,20 @@ local Context = {}
 ns.Context = Context
 
 -- Calls a game function through a type check and a protected call, and
--- answers its first value, or nil when the function is absent, when it
--- raises, or when it answers nothing.
+-- answers its first two values, or nil when the function is absent, when
+-- it raises, or when it answers nothing.
 local function ask(fn, ...)
     if type(fn) ~= "function" then return nil end
-    local ok, value = pcall(fn, ...)
+    local ok, first, second = pcall(fn, ...)
     if not ok then return nil end
-    return value
+    return first, second
+end
+
+-- Asks C_PvP one question by the name of its function.
+local function pvpSays(field)
+    local api = nil
+    if type(C_PvP) == "table" then api = C_PvP[field] end
+    return ask(api) == true
 end
 
 -- The assigned role of the player. The role is read at first use, again
@@ -116,6 +123,54 @@ local function gateRole(_, facts)
     return false, "your assigned role is " .. assigned .. ", not Healer"
 end
 
+-- Gate 5. The player is not in a battleground. A battleground is an
+-- instance whose type is "pvp", or one that C_PvP names; either answer is
+-- enough. An arena is an instance whose type is "arena", or one that C_PvP
+-- names, and it passes only when the arena option is on.
+local function gateInstance(_, facts)
+    if not facts.instanceKnown then
+        return false, "the game does not say whether you are in a battleground"
+    end
+    if facts.inBattleground then return false, "you are in a battleground" end
+    if facts.inArena and ns.GetSetting("announceInArenas") ~= true then
+        return false, "you are in an arena, and the arena option is off"
+    end
+    return true
+end
+
+-- Gate 6. When the only-in-instance option is on, the player is in an
+-- instance that is not a battleground and not an arena, unless the arena
+-- option is on.
+local function gateOnlyInInstance(_, facts)
+    if ns.GetSetting("onlyInInstance") ~= true then return true end
+    if facts.inInstance ~= true then
+        return false, "the only-in-instance option is on, and you are not in an instance"
+    end
+    if facts.inBattleground then
+        return false, "the only-in-instance option is on, and you are in a battleground"
+    end
+    if facts.inArena and ns.GetSetting("announceInArenas") ~= true then
+        return false, "the only-in-instance option is on, and you are in an arena"
+    end
+    return true
+end
+
+-- The instance of the moment: whether the player is in one and of which
+-- type, from IsInInstance, and whether C_PvP names a battleground or an
+-- arena. Either source can answer on its own.
+local function instanceFacts(facts)
+    local inInstance, instanceType = ask(IsInInstance)
+    if type(inInstance) ~= "boolean" then inInstance = nil end
+    if type(instanceType) ~= "string" then instanceType = nil end
+    facts.inInstance = inInstance
+    facts.instanceType = instanceType
+    facts.instanceKnown = inInstance ~= nil or type(C_PvP) == "table"
+    local byType = inInstance == true and instanceType == "pvp"
+    facts.inBattleground = byType or pvpSays("IsBattleground")
+    local arenaByType = inInstance == true and instanceType == "arena"
+    facts.inArena = arenaByType or pvpSays("IsArena")
+end
+
 -- The gates in the order of the specification. Each takes the
 -- announcement and the facts of the moment, and answers true, or false
 -- and the reason.
@@ -124,6 +179,8 @@ local GATES = {
     { name = "group", check = gateGroup },
     { name = "group type", check = gateGroupType },
     { name = "role", check = gateRole },
+    { name = "battleground and arena", check = gateInstance },
+    { name = "only in instance", check = gateOnlyInInstance },
 }
 
 -- The answer of Context for one announcement kind: a key of
@@ -133,7 +190,7 @@ local GATES = {
 --   firstFailing the number of the first gate that fails, or nil
 --   reason       the reason of that gate, or nil
 --   gates        every gate in order: { n, name, ok, reason }
---   role, groupSize, channel   the facts the status block shows
+--   role, groupSize, instanceType, channel   the facts the status block shows
 function Context.Evaluate(kind)
     local announcement = ns.ANNOUNCEMENTS[kind]
     if announcement == nil then
@@ -147,9 +204,11 @@ function Context.Evaluate(kind)
         groupSize = ask(GetNumGroupMembers),
         channel = ns.GetSetting("channel"),
     }
+    instanceFacts(facts)
     local result = {
         kind = kind, allowed = true, firstFailing = nil, reason = nil, gates = {},
         role = facts.role, groupSize = facts.groupSize, channel = facts.channel,
+        instanceType = facts.instanceType,
     }
     for index, gate in ipairs(GATES) do
         local ok, reason = gate.check(announcement, facts)
