@@ -258,6 +258,39 @@ assert(#game.chat.sent == 1 and game.chat.sent[1].text == "Healer is OOM." and g
     'under strategy B, the group must hear the out-of-mana line at 2 percent once, at 0.5, and nothing else')
 print('ok - the answers follow the mana under strategy B, and the group hears the line')
 
+-- One curve per predicate, made once and kept. The simulation counts
+-- the curves made. The self-test probes with the curve in the middle of
+-- the range, so one curve exists right after the login. Twenty polls at
+-- half mana ask the two thresholds on every poll and make two curves
+-- more, on the first poll only. A search for the exact percent at half
+-- mana asks six percents, and five of them are new. At one percent the
+-- monitor asks "above zero" and then the two re-arm points: three
+-- curves more. The test after combat makes none. The count stays where
+-- it is for every poll after that.
+game = world()
+assert(game.curves.made == 1, 'the self-test must make one curve, for its own probe, not ' .. game.curves.made)
+game:Advance(10)
+assert(game.curves.made == 3, 'twenty polls at half mana must make exactly two curves more, one per threshold, not ' .. game.curves.made)
+reader().SetPageShown(true)
+game:Advance(0.5)
+assert(reader().ExactPercent() == 50 and game.curves.made == 8,
+    'one search at half mana must bring the count to eight curves, not ' .. game.curves.made)
+reader().SetPageShown(false)
+game.mana.current = 1000
+game:Advance(0.5)
+assert(game.curves.made == 9, 'the crossing at one percent must make one curve more, for "above zero", not ' .. game.curves.made)
+game:Advance(0.5)
+assert(game.curves.made == 11, 'and the poll after it must make two more, for the re-arm points, not ' .. game.curves.made)
+game:Advance(10)
+assert(game.curves.made == 11, 'twenty more polls must make no curve, not ' .. game.curves.made)
+game.player.inCombat = true
+game:Fire("PLAYER_REGEN_DISABLED")
+game.player.inCombat = false
+game:Fire("PLAYER_REGEN_ENABLED")
+assert(game.curves.made == 11 and reader().Status().strategy == "B",
+    'the test after combat must make no curve and keep strategy B at work, not ' .. game.curves.made .. ' curves')
+print('ok - one curve per predicate is made once and kept, across polls and across the test after combat')
+
 -- Strategy C, the failed cast. The game fires UI_ERROR_MESSAGE when a
 -- cast fails, with the type of the error and its text. Under strategy C
 -- the reader hears the out-of-mana error, and only that one, and hands
