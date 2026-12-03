@@ -12,6 +12,14 @@
 -- the target cannot change it. The client fires the two events moments
 -- apart; the two seconds are the limit the specification sets.
 --
+-- The end of a cast. Five events end a cast of the player: a stop, an
+-- interrupt, a failure, a quiet failure, and a success. Each one clears
+-- the record, so a cast that ended leaves nothing a later start could
+-- match. None of them sends a line. An interrupted resurrection sends
+-- no correction, and the next cast start sends a new line, as every
+-- cast start does: the monitor keeps no episode and no memory of an
+-- earlier line.
+--
 -- The spells. A resurrection is known by its spell ID. The list holds
 -- the five of the specification: Resurrection, Redemption, Ancestral
 -- Spirit, Rebirth, and Revive. The names of the same five are the
@@ -161,18 +169,35 @@ local function onCastStarted(castID, spellID)
     raise(sent.recipient)
 end
 
+-- The events that end a cast. Each one clears the record, so a cast
+-- that ended leaves nothing that a later start could match. No line
+-- goes out for an ended cast: an interrupted resurrection sends no
+-- correction.
+local ENDS_CAST = {
+    UNIT_SPELLCAST_STOP = true,
+    UNIT_SPELLCAST_INTERRUPTED = true,
+    UNIT_SPELLCAST_FAILED = true,
+    UNIT_SPELLCAST_FAILED_QUIET = true,
+    UNIT_SPELLCAST_SUCCEEDED = true,
+}
+
 -- Some events do not exist on a given build of the client, so every
 -- registration goes through a protected call. The cast events are unit
 -- events, and the frame registers for the player unit only: the cast of
 -- another unit never reaches the monitor.
+local CAST_EVENTS = { "UNIT_SPELLCAST_SENT", "UNIT_SPELLCAST_START" }
+for event in pairs(ENDS_CAST) do CAST_EVENTS[#CAST_EVENTS + 1] = event end
 local events = CreateFrame("Frame")
-pcall(events.RegisterUnitEvent, events, "UNIT_SPELLCAST_SENT", "player")
-pcall(events.RegisterUnitEvent, events, "UNIT_SPELLCAST_START", "player")
+for _, event in ipairs(CAST_EVENTS) do
+    pcall(events.RegisterUnitEvent, events, event, "player")
+end
 events:SetScript("OnEvent", function(_, event, unit, first, second, third)
     if unit ~= "player" then return end
     if event == "UNIT_SPELLCAST_SENT" then
         onCastSent(first, second, third)
     elseif event == "UNIT_SPELLCAST_START" then
         onCastStarted(first, second)
+    elseif ENDS_CAST[event] then
+        record = nil
     end
 end)

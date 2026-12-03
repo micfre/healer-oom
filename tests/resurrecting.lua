@@ -394,3 +394,63 @@ game:Advance(0.5)
 assert(#game.chat.sent == 1 and game.chat.sent[1].text == "Healer has died.",
     'the death line needs no guard and must still go out')
 print('ok - a build without the secret guard sends no resurrecting line, and the death line still goes out')
+
+-- A cast that stops, is interrupted, or fails before it starts leaves no
+-- record behind. Each of the five events that end a cast clears the
+-- record. The client never starts a cast that it ended, so the record
+-- only must not outlive the cast: a start that carries the cast ID and
+-- the spell ID of the ended cast, within two seconds, finds no record
+-- and sends nothing. The payload of the five events is the unit, the
+-- cast ID, and the spell ID; the interrupt carries the interrupter
+-- after them.
+local ENDING_EVENTS = {
+    "UNIT_SPELLCAST_STOP", "UNIT_SPELLCAST_INTERRUPTED", "UNIT_SPELLCAST_FAILED",
+    "UNIT_SPELLCAST_FAILED_QUIET", "UNIT_SPELLCAST_SUCCEEDED",
+}
+local function castEnded(game, event, castID, spellID)
+    game.player.casting = nil
+    if event == "UNIT_SPELLCAST_INTERRUPTED" then
+        game:Fire(event, "player", castID, spellID, "Enemy-1")
+    else
+        game:Fire(event, "player", castID, spellID)
+    end
+end
+for _, event in ipairs(ENDING_EVENTS) do
+    local game = world()
+    castSent(game, "Tank", "cast-1", RESURRECTION)
+    castEnded(game, event, "cast-1", RESURRECTION)
+    game:Advance(1)
+    castStarted(game, "cast-1", RESURRECTION)
+    game:Advance(1)
+    assert(#game.chat.sent == 0,
+        event .. ' must clear the record: the start after it must send nothing, not ' .. #game.chat.sent .. ' lines')
+end
+print('ok - stop, interrupt, failure, and success clear the record')
+
+-- The end of another unit's cast clears nothing. The record of the
+-- player's cast stays, and the start of that cast sends the line.
+game = world()
+castSent(game, "Tank", "cast-1", RESURRECTION)
+game.units.party1 = { exists = true }
+game:Fire("UNIT_SPELLCAST_STOP", "party1", "cast-9", RESURRECTION)
+game:Advance(1)
+castStarted(game, "cast-1", RESURRECTION)
+game:Advance(0.5)
+assert(#game.chat.sent == 1 and game.chat.sent[1].text == "Resurrecting Tank." and game.chat.sent[1].at == 1.5,
+    'the end of another unit\'s cast must not clear the record of the player\'s cast')
+print('ok - the end of another unit\'s cast clears nothing')
+
+-- A build without one of the cast events still loads, because every
+-- registration goes through a protected call. The other events stay
+-- registered, and a resurrection still sends its line.
+game = world(nil, function(w) w:RemoveEvent("UNIT_SPELLCAST_INTERRUPTED") end)
+assert(game:Listens("UNIT_SPELLCAST_INTERRUPTED") == false, 'the client must refuse the event that its build lacks')
+assert(game:Listens("UNIT_SPELLCAST_SENT") and game:Listens("UNIT_SPELLCAST_START")
+    and game:Listens("UNIT_SPELLCAST_STOP") and game:Listens("UNIT_SPELLCAST_FAILED")
+    and game:Listens("UNIT_SPELLCAST_FAILED_QUIET") and game:Listens("UNIT_SPELLCAST_SUCCEEDED"),
+    'every other cast event must stay registered')
+resurrect(game, "Tank")
+game:Advance(0.5)
+assert(#game.chat.sent == 1 and game.chat.sent[1].text == "Resurrecting Tank.",
+    'a build without the interrupt event must still send the resurrecting line')
+print('ok - a build without one of the cast events still loads and still sends the line')
