@@ -52,20 +52,19 @@ assert(result.role == "HEALER" and result.groupSize == 5 and result.channel == "
 print('ok - every gate passes for a healer in a party of five, and no gate is reported')
 
 -- Gate 1: the master switch, and the announcement's own switch. Each of
--- the four announcements has its own switch, and only its own. The
--- message keys and texts are here to name the four kinds of the
--- specification.
+-- the four announcements has its own switch, and only its own. The kinds
+-- are the keys of the announcements, with their switches and their names.
 local KINDS = {
-    { "LOW_MANA", "announceLowMana", "lowManaMessage", "Healer is low mana.", "low mana" },
-    { "OUT_OF_MANA", "announceOutOfMana", "oomMessage", "Healer is OOM.", "out of mana" },
-    { "DEATH", "announceDeath", "deathMessage", "Healer has died.", "death" },
-    { "RESURRECT", "announceResurrect", "resurrectMessage", "Resurrecting %t.", "resurrecting" },
+    { "LOW_MANA", "announceLowMana", "low mana" },
+    { "OUT_OF_MANA", "announceOutOfMana", "out of mana" },
+    { "DEATH", "announceDeath", "death" },
+    { "RESURRECT", "announceResurrect", "resurrecting" },
 }
 local off = world({ enabled = false })
 for _, entry in ipairs(KINDS) do
     local result = answer(entry[1])
     assert(result.allowed == false and result.firstFailing == 1,
-        'the master switch off must fail gate 1 for ' .. entry[5])
+        'the master switch off must fail gate 1 for ' .. entry[3])
     assert(result.reason == "the master switch is off", 'gate 1 must say that the master switch is off')
 end
 print('ok - gate 1: the master switch off fails every announcement')
@@ -74,14 +73,14 @@ for _, entry in ipairs(KINDS) do
     world({ [entry[2]] = false })
     local result = HealerOOM.Context.Evaluate(entry[1])
     assert(result.allowed == false and result.firstFailing == 1,
-        'the ' .. entry[5] .. ' announcement off must fail gate 1 for its own line')
-    assert(result.reason == "the " .. entry[5] .. " announcement is off",
+        'the ' .. entry[3] .. ' announcement off must fail gate 1 for its own line')
+    assert(result.reason == "the " .. entry[3] .. " announcement is off",
         'gate 1 must name the announcement that is off')
     for _, other in ipairs(KINDS) do
         if other[1] ~= entry[1] then
             local beside = HealerOOM.Context.Evaluate(other[1])
             assert(beside.gates[1].ok == true,
-                'the ' .. entry[5] .. ' announcement off must not fail gate 1 for ' .. other[5])
+                'the ' .. entry[3] .. ' announcement off must not fail gate 1 for ' .. other[3])
         end
     end
 end
@@ -378,7 +377,7 @@ for _, entry in ipairs(KINDS) do
         assert(result.gates[7].ok == true, 'the death line must pass the alive gate while the player is dead')
     else
         assert(result.gates[7].ok == false and result.firstFailing == 7 and result.reason == "you are dead",
-            'the ' .. entry[5] .. ' line must fail gate 7 while the player is dead')
+            'the ' .. entry[3] .. ' line must fail gate 7 while the player is dead')
     end
 end
 session:Fire("PLAYER_ALIVE")
