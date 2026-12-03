@@ -153,3 +153,83 @@ game:Advance(0.5)
 assert(game.chat.sent[3] ~= nil and game.chat.sent[3].text == "Resurrecting %t.",
     'after the player is alive again, the other lines go out again')
 print('ok - while the player is dead, no other line goes out, and the waiting lines are cleared')
+
+-- No death line when any gate fails, and no line at all while the player
+-- is on their own. Each row is one failing gate: the saved settings, the
+-- knob, the number of the gate, and the reason that is kept for the
+-- status block. Nothing is printed either way.
+local CASES = {
+    { "the master switch is off", { enabled = false }, nil, "the master switch is off" },
+    { "the death announcement is off", { announceDeath = false }, nil, "the death announcement is off" },
+    { "the player is on their own", {}, function(g) g.group:SetSolo() end, "you are not in a group" },
+    { "a raid under the group type Party", {}, function(g) g.group:SetRaid(8) end,
+        "the group type is Party, and you are in a raid" },
+    { "a party under the group type Raid", { groupType = "RAID" }, nil,
+        "the group type is Raid, and you are not in a raid" },
+    { "a party of four under the group type Full Party", { groupType = "FULL_PARTY" }, function(g) g.group:SetParty(4) end,
+        "the group type is Full Party, and the group does not have five members" },
+    { "the role is TANK", {}, function(g) g.player.role = "TANK" end, "your assigned role is TANK, not Healer" },
+    { "the role is DAMAGER", {}, function(g) g.player.role = "DAMAGER" end, "your assigned role is DAMAGER, not Healer" },
+    { "the role is not set", {}, function(g) g.player.role = "NONE" end, "your assigned role is not set" },
+    { "a battleground", {}, function(g) g.instance:Enter("pvp", "Warsong Gulch") end, "you are in a battleground" },
+    { "an arena while the arena option is off", {}, function(g) g.instance:Enter("arena", "Nagrand Arena") end,
+        "you are in an arena, and the arena option is off" },
+    { "the open world under the only-in-instance option", { onlyInInstance = true }, nil,
+        "the only-in-instance option is on, and you are not in an instance" },
+    { "the Raid channel in a party", { channel = "RAID" }, nil,
+        "the Raid channel is not available: you are not in a raid" },
+    { "a custom channel the player is not in", { channel = "CUSTOM", customChannel = "healercd" }, nil,
+        "the custom channel is not available: you are not in the channel healercd" },
+    { "the chat lockdown", {}, function(g) g.chat.lockdown = true end,
+        "the game blocks addon chat: the chat lockdown is on" },
+    { "the restriction state activating", {}, function(g) g.chat.restriction = 1 end,
+        "the game restricts addon chat: the restriction state is 1" },
+    { "the game refuses the send", {}, function(g) g.chat.refuse = "blocked" end, "the game refused the send" },
+}
+for _, case in ipairs(CASES) do
+    local game = world(case[2])
+    if case[3] then case[3](game) end
+    die(game)
+    game:Advance(2)
+    assert(#game.chat.sent == 0, 'no death line may go out when ' .. case[1] .. ', not ' .. #game.chat.sent)
+    assert(#game.printed == 0 and #game.chat.addonSent == 0, 'nothing at all may go out when ' .. case[1])
+    local dropped = HealerOOM.Announcer.LastDrop()
+    assert(dropped ~= nil and dropped.kind == "DEATH" and dropped.reason == case[4] and dropped.at == 0.5,
+        'the reason must be kept when ' .. case[1] .. ': "' .. case[4] .. '", not "' .. tostring(dropped and dropped.reason) .. '"')
+end
+print('ok - no death line when any gate fails, and the reason is kept for each')
+
+-- The death line follows a role change without a reload. The role is read
+-- at the first poll, again on ROLE_CHANGED_INFORM, on GROUP_ROSTER_UPDATE,
+-- and on every poll.
+local game = world()
+game.player.role = "NONE"
+die(game)
+game:Advance(0.5)
+assert(#game.chat.sent == 0 and HealerOOM.Announcer.LastDrop().reason == "your assigned role is not set",
+    'without a role, the death line is dropped, and the reason says so')
+revive(game)
+game:Advance(5)
+game.player.role = "HEALER"
+game:Fire("ROLE_CHANGED_INFORM", "Healer", "Healer", "NONE", "HEALER")
+die(game)
+game:Advance(0.5)
+assert(#game.chat.sent == 1 and game.chat.sent[1].at == 6.0,
+    'after the role becomes Healer, the next death sends the line, at 6.0')
+revive(game)
+game:Advance(5)
+game.player.role = "TANK"
+game:Fire("GROUP_ROSTER_UPDATE")
+die(game)
+game:Advance(0.5)
+assert(#game.chat.sent == 1 and HealerOOM.Announcer.LastDrop().reason == "your assigned role is TANK, not Healer",
+    'after the role becomes TANK, the next death sends nothing, and the reason says so')
+revive(game)
+game:Advance(5)
+game.player.role = "HEALER"
+game:Advance(0.5)
+die(game)
+game:Advance(0.5)
+assert(#game.chat.sent == 2 and game.chat.sent[2].at == 17.5,
+    'after a poll reads the role Healer again, the next death sends the line, at 17.5')
+print('ok - the death line follows a role change without a reload')
