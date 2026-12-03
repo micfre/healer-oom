@@ -871,3 +871,36 @@ game:Advance(5)
 assertLine("Exact mana: ", "Exact mana: no answer")
 assert(game.mana.reads == probing, 'under strategy C, the page shown must read nothing')
 print('ok - the exact percent shows only while the page is shown, one search per poll')
+
+-- The last dropped line. When the Announcer drops a line, the status
+-- block shows the line and the reason, so that the player can fix the
+-- cause without a forum post. The block shows the last drop of the
+-- session, and it says so when nothing was dropped.
+game = world()
+game:ShowPage(page())
+assertLine("Last dropped line: ", "Last dropped line: none")
+-- A line that waits while the chat lockdown is on is dropped with the
+-- reason of gate 8 on the next poll, and the block shows it on that
+-- poll.
+game = world()
+game.chat.lockdown = true
+game:ShowPage(page())
+HealerOOM.Announcer.Request("DEATH", "Healer has died.")
+assertLine("Last dropped line: ", "Last dropped line: none")
+game:Advance(0.5)
+assert(#game.chat.sent == 0, 'no line may go out under the chat lockdown')
+assertLine("Last dropped line: ",
+    'Last dropped line: "Healer has died.": the game blocks addon chat: the chat lockdown is on')
+-- A waiting line that is no longer true is dropped with that reason,
+-- and a later drop replaces the earlier one on the block.
+game = world()
+game:ShowPage(page())
+HealerOOM.Announcer.Request("OUT_OF_MANA", "Healer is OOM.", function() return false end)
+game:Advance(0.5)
+assertLine("Last dropped line: ", 'Last dropped line: "Healer is OOM.": it is no longer true')
+HealerOOM.Announcer.Request("RESURRECT", "Resurrecting %t.", nil, nil)
+game.chat.lockdown = true
+game:Advance(0.5)
+assertLine("Last dropped line: ",
+    'Last dropped line: "Resurrecting %t.": the game blocks addon chat: the chat lockdown is on')
+print('ok - the status block shows the last dropped line with its reason')

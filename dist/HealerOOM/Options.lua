@@ -88,7 +88,7 @@ local ROLE_NAMES = { HEALER = "Healer", TANK = "Tank", DAMAGER = "Damager", NONE
 local KINDS = { "DEATH", "OUT_OF_MANA", "RESURRECT", "LOW_MANA" }
 
 -- The lines of the status block, in order.
-local READER, EXACT, ROLE, GROUP_TYPE, GROUP, INSTANCE, CHANNEL, GATE = 1, 2, 3, 4, 5, 6, 7, 8
+local READER, EXACT, ROLE, GROUP_TYPE, GROUP, INSTANCE, CHANNEL, GATE, DROPPED = 1, 2, 3, 4, 5, 6, 7, 8, 9
 
 -- The atlas of the thumb of the client's own sliders. The slider is
 -- built by hand, without a Blizzard template, and takes the same thumb.
@@ -503,6 +503,18 @@ local function channelLine()
     return "Channel: " .. nameOf(CHANNELS, channel)
 end
 
+-- The line of the last dropped line: its text and the reason the
+-- Announcer kept. Nothing dropped is said as well.
+local function droppedLine()
+    local announcer = ns.Announcer
+    if type(announcer) ~= "table" or type(announcer.LastDrop) ~= "function" then
+        return "Last dropped line: not loaded"
+    end
+    local dropped = announcer.LastDrop()
+    if type(dropped) ~= "table" then return "Last dropped line: none" end
+    return 'Last dropped line: "' .. tostring(dropped.text) .. '": ' .. tostring(dropped.reason)
+end
+
 -- Turns the switch of the exact percent in the mana reader. While the
 -- page is shown, the reader searches for the exact percent on every
 -- poll; while the page is hidden, nothing is searched.
@@ -547,6 +559,7 @@ local function refreshStatus()
     else
         statusLines[GATE]:SetText("First failing gate: " .. failing)
     end
+    statusLines[DROPPED]:SetText(droppedLine())
 end
 
 -- Builds the page: a hidden canvas under UIParent, named for the
