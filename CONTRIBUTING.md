@@ -10,7 +10,7 @@ Run every command from the repository root before you send a pull request. You n
 
 ```sh
 set -e; for suite in runtime simulation manifest; do docker run --rm -v "$PWD:/w" -w /w nickblah/lua:5.1 lua "tests/$suite.lua"; done
-docker run --rm -v "$PWD:/w" -w /w pipelinecomponents/luacheck luacheck HealerOOM
+docker run --rm -v "$PWD:/w" -w /w pipelinecomponents/luacheck luacheck dist/HealerOOM
 ```
 
 The [test guide](tests/README.md) explains how to write a suite, the knobs of the simulated world, and how to add a fake.

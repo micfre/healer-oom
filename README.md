@@ -16,7 +16,7 @@ The addon is not validated in the game. Nobody has run it in a Forever client ye
 
 ## Install
 
-Copy the folder `HealerOOM` from this repository into the `Interface/AddOns` folder of your Forever client. The folder must stay named `HealerOOM`, because the game finds the addon by that name. There are no libraries and no other addons to install.
+Copy the folder `dist/HealerOOM` from this repository into the `Interface/AddOns` folder of your Forever client. The folder must stay named `HealerOOM`, because the game finds the addon by that name. There are no libraries and no other addons to install.
 
 ## Settings
 
@@ -49,7 +49,7 @@ The offline suites and luacheck run in Docker, from the repository root:
 
 ```sh
 set -e; for suite in runtime simulation manifest; do docker run --rm -v "$PWD:/w" -w /w nickblah/lua:5.1 lua "tests/$suite.lua"; done
-docker run --rm -v "$PWD:/w" -w /w pipelinecomponents/luacheck luacheck HealerOOM
+docker run --rm -v "$PWD:/w" -w /w pipelinecomponents/luacheck luacheck dist/HealerOOM
 ```
 
 The [test guide](tests/README.md) explains the suites and the simulated game they run in.

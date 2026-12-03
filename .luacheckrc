@@ -1,4 +1,4 @@
--- Luacheck configuration for the addon code in HealerOOM/. The addon
+-- Luacheck configuration for the addon code in dist/HealerOOM. The addon
 -- runs inside the game client, and the client provides the services below
 -- as global variables. A global that this list does not name is an
 -- accident: luacheck reports it and the build fails. When new addon code

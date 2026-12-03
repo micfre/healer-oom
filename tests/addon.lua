@@ -22,7 +22,7 @@
 -- from the repository root.
 
 local FOLDER = "HealerOOM"
-local ADDON_DIR = FOLDER
+local ADDON_DIR = "dist/" .. FOLDER
 local MANIFEST = ADDON_DIR .. "/" .. FOLDER .. ".toc"
 
 -- The manifest as the game reads it: the directives, keyed by their

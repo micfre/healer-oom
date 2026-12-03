@@ -14,12 +14,12 @@ Every suite and luacheck in one command:
 
 ```sh
 set -e; for suite in runtime simulation manifest; do docker run --rm -v "$PWD:/w" -w /w nickblah/lua:5.1 lua "tests/$suite.lua"; done
-docker run --rm -v "$PWD:/w" -w /w pipelinecomponents/luacheck luacheck HealerOOM
+docker run --rm -v "$PWD:/w" -w /w pipelinecomponents/luacheck luacheck dist/HealerOOM
 ```
 
 The local shell does not stop at the first failure, so the loop starts with `set -e`. GitHub Actions stops by itself.
 
-Luacheck reads `.luacheckrc` at the repository root. It checks the addon code in `HealerOOM/` with the Lua 5.1 standard and a list of allowed globals. A global that the list does not name fails the build. The tests are not checked by luacheck.
+Luacheck reads `.luacheckrc` at the repository root. It checks the addon code in `dist/HealerOOM/` with the Lua 5.1 standard and a list of allowed globals. A global that the list does not name fails the build. The tests are not checked by luacheck.
 
 Luacheck does **not** enforce the Lua 5.1 syntax. It accepts `//`, bitwise operators, and `goto` under `std = "lua51"`. Only the Lua 5.1 interpreter catches them. So two rules hold for every ticket. The shared loader must load every file of the manifest. And the manifest suite must fail when a listed file does not compile. Keep both true when you add a file.
 
@@ -251,7 +251,7 @@ game:Slash("/oom status")
 
 - **A fake.** Put it in its own file under `tests/fake/`, grouped by game service, and list the file in `tests/fake/order.lua`. The loader never changes. A service may use what the services before it installed. Never copy a fake into a suite.
 - **A suite.** Add `tests/<name>.lua`, add its name to the loop in `.github/workflows/ci.yml`, to the loop at the top of this file, and to the table of suites.
-- **An addon file.** Add it to the manifest and to `FILES` in `tests/manifest.lua`, at its place in the order. The loader finds it by itself.
+- **An addon file.** Add it to the manifest and to `FILES` in `tests/manifest.lua`, at its place in the order. The loader finds it by itself. A file that uses the addon name starts with `local ADDON_NAME, ns = ...`. A file that does not use the name writes `local _, ns = ...`, because luacheck reports an unused variable.
 
 ## What the tests cannot show
 

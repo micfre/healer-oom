@@ -16,4 +16,4 @@ jobs:
             docker run --rm -v "$PWD:/w" -w /w nickblah/lua:5.1 lua "tests/$suite.lua"
           done
       - name: Run luacheck on the addon code
-        run: docker run --rm -v "$PWD:/w" -w /w pipelinecomponents/luacheck luacheck HealerOOM
+        run: docker run --rm -v "$PWD:/w" -w /w pipelinecomponents/luacheck luacheck dist/HealerOOM
