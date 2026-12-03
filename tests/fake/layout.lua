@@ -15,9 +15,14 @@
 --   game.layout.secret      true: every width comes back as a secret,
 --                           as when the client closes the channel.
 --                           Default false.
+--   game.layout.keepText    the names of frames whose font strings keep
+--                           their text when a secret text is written
+--                           to them: the write raises nothing and does
+--                           not take. A plain text is written as usual.
+--                           Empty by default.
 return function(world)
     local Frame, FontString = world.Frame, world.FontString
-    world.layout = { secret = false, charWidth = 7 }
+    world.layout = { secret = false, charWidth = 7, keepText = {} }
 
     -- The width of a font string is its text at charWidth a character.
     -- The engine reads the text the way the game does, secret or not.

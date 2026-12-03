@@ -271,6 +271,18 @@ tip:GetWidth()                     -- the width the layout engine computes
 
 The layout engine is its own fake, in `tests/fake/layout.lua`. It computes the width of a frame from the text of its font strings and its padding. `game.layout.Width(frame)` is the function, and a suite may replace it. `game.layout.charWidth` is the width of a character. `game.layout.secret = true` makes every width a secret, which is how the client closes the layout channel: the curve probe of the mana reader cannot work then. A frame with `SetWidth` answers that width. A hidden frame without a width of its own answers `0`.
 
+| Knob | Default | Meaning |
+| --- | --- | --- |
+| `game.layout.charWidth` | `7` | The width of a character of every text. `0` makes every text as wide as no text, so the widths of two texts cannot be told apart. |
+| `game.layout.secret` | `false` | Every width comes back as a secret. The client closed the layout channel. |
+| `game.layout.keepText` | `{}` | The names of frames whose font strings keep their text when a secret text is written to them. The write raises nothing and does not take. A plain text is written as usual. |
+
+The mana reader makes a protected tooltip, `HealerOOMManaAnswer`, that carries the reading of the curve probe. A suite that needs a fault on it names it in a knob:
+
+```lua
+game.layout.keepText.HealerOOMManaAnswer = true   -- the frame keeps the marker
+```
+
 A frame that took a secret has `HasSecretValues() == true`, and `SetToDefaults()` clears it.
 
 ### Type slash commands

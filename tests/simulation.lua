@@ -338,6 +338,25 @@ game.layout.secret = false
 assert(tip:GetWidth() == 18, 'without the switch the width is a plain number')
 print('ok - GetWidth answers SetWidth, else the layout engine; hidden is zero; a switch makes it secret')
 
+-- The client may refuse a secret text on one frame and raise nothing:
+-- the frame keeps its text, and the write does not take. The layout
+-- channel needs a knob for that, because a reader that reads the width
+-- of such a frame must not mistake the old text for the new one.
+-- game.layout.keepText names the frames. A plain text is written as
+-- usual, and a frame outside the table takes a secret text.
+game.layout.keepText.HealerOOMProbeTip = true
+left:SetText(game.secret:Wrap("1111"))
+assert(game.secret:Plain(left.text) == "50", 'a frame that keeps its text must not take a secret text')
+left:SetText("1111")
+assert(game.secret:Plain(left.text) == "1111" and tip:GetWidth() == 32,
+    'a frame that keeps its text must take a plain text as usual: 28 plus the padding of 4')
+game.layout.keepText.HealerOOMProbeTip = nil
+left:SetText(game.secret:Wrap("1111"))
+assert(game.secret:Plain(left.text) == "1111", 'a frame outside keepText must take a secret text')
+left:SetText("50")
+assert(tip:GetWidth() == 18, 'and the width follows the text again')
+print('ok - a frame in game.layout.keepText keeps its text when a secret is written to it')
+
 -- The printer. What the addon prints is what the player reads in the
 -- chat frame, whichever of the two paths the addon takes: print, or
 -- DEFAULT_CHAT_FRAME:AddMessage. Each line is recorded with its time.

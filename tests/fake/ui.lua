@@ -201,7 +201,11 @@ return function(world)
         return field
     end
 
+    -- The secret aspect of the text is set here. A frame named in
+    -- game.layout.keepText keeps its text when a secret is written to
+    -- it: the client may refuse the write and raise nothing.
     function FontString:SetText(text)
+        if world.secret:Is(text) and world.layout.keepText[self.parent.name] then return end
         self.text = text
         if world.secret:Is(text) then
             self:markSecret(ASPECT.Text)

@@ -291,6 +291,32 @@ assert(game.curves.made == 11 and reader().Status().strategy == "B",
     'the test after combat must make no curve and keep strategy B at work, not ' .. game.curves.made .. ' curves')
 print('ok - one curve per predicate is made once and kept, across polls and across the test after combat')
 
+-- Before every probe the answer frame is set to a marker, a text that
+-- is no answer, and the width of the marker must come back before the
+-- secret is written. The client may refuse a secret text on a frame
+-- and raise nothing, and the layout engine has a knob for that. Such a
+-- write leaves the marker in place, and the reading is unverified: the
+-- predicate answers nothing, never the text the frame held before, the
+-- reader says that its last reading is not verified, and no line goes
+-- out. A frame that takes the secret again answers again.
+game = world()
+game.layout.keepText.HealerOOMManaAnswer = true
+game.mana.current = 20000
+assert(reader().AtLeast(26) == nil,
+    'a secret write that does not take must answer nothing, never the text the frame held before')
+status = reader().Status()
+assert(status.strategy == "B" and status.verified == false
+    and status.state == "strategy B: the curve probe is at work, but its last reading is not verified",
+    'an unverified reading must show in the report, not "' .. tostring(status.state) .. '"')
+assert(reader().AtLeast(5) == nil and reader().AboveZero() == nil, 'and every reading after it is unverified too')
+game:Advance(10)
+assert(#game.chat.sent == 0, 'no mana line may go out while the readings are unverified, even at 20 percent')
+game.layout.keepText.HealerOOMManaAnswer = nil
+assert(reader().AtLeast(26) == false, 'a frame that takes the secret again answers again')
+assert(reader().Status().verified == true and reader().Status().state == "strategy B: the curve probe is verified",
+    'and the reader is verified again')
+print('ok - a secret write that does not take leaves the marker, and the reading is unverified')
+
 -- Strategy C, the failed cast. The game fires UI_ERROR_MESSAGE when a
 -- cast fails, with the type of the error and its text. Under strategy C
 -- the reader hears the out-of-mana error, and only that one, and hands

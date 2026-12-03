@@ -200,27 +200,35 @@ end
 -- What is written. The answer frame is a protected tooltip, shown at
 -- alpha 0. Its font string takes the secret through
 -- SetFormattedText("%d", result): the game formats the number, and
--- the addon only passes it on. NO_VALUE has one digit and YES_VALUE
--- has seven, so the two answers make texts of very different widths.
--- The right padding carries the phase bit: PADDING plus
+-- the addon only passes it on. NO_VALUE has one digit, the MARKER has
+-- four, and YES_VALUE has seven, so the three texts have widths of
+-- their own. The right padding carries the phase bit: PADDING plus
 -- PHASE_STEP for the phase one.
 --
 -- What is read back. The width of the answer frame, a plain number:
 -- the text plus the padding. Calibration measured that width for each
--- answer in each phase with plain numbers, four widths in all. A
--- width decodes to the answer whose calibrated width is within
--- TOLERANCE, and to nothing when both answers are that near or
--- neither is.
+-- text in each phase with plain numbers, six widths in all. A width
+-- decodes to the one text whose calibrated width is within TOLERANCE,
+-- and to nothing when two texts are that near or none is.
 --
 -- The phase bit. Every probe flips the phase. A frame that did not
 -- take the write still shows the other phase. Its width is near no
--- width of the current phase, because calibration requires the four
+-- width of the current phase, because calibration requires the six
 -- widths to differ pairwise by more than the tolerance. So a stale
 -- frame cannot answer.
 --
+-- The marker. Before the secret is written, the frame is set to the
+-- marker with the phase of the probe, and the width of the marker must
+-- come back. So the frame holds a text that is no answer, and the
+-- channel answers as it did at the calibration. A secret write that
+-- does not take, with or without an error, leaves the marker where it
+-- is, and the width decodes to the marker: the reading is unverified
+-- and the predicate answers nothing. The text the frame held before
+-- can never be read as the answer of this probe.
+--
 -- Calibration. Out of combat, with plain numbers. The maximum mana
 -- must be a plain number above zero, because the game makes the
--- fraction from it. The four widths must be plain numbers above zero
+-- fraction from it. The six widths must be plain numbers above zero
 -- that differ pairwise by more than the tolerance. The reader then
 -- probes once with the curve in the middle of the range, and the
 -- reading must come back. A failure at any step marks B unavailable
@@ -228,12 +236,18 @@ end
 -- next strategy. The next test, after combat or on request, tries
 -- again: a calibration made before combat is kept in combat.
 local NO_VALUE = 1
+local MARKER = 1111
 local YES_VALUE = 1111111
 local PADDING = 12
 local PHASE_STEP = 150
 local TOLERANCE = 0.5
 local ANY_MANA = 0.000000001     -- a billionth of the bar, below one point of any pool of mana
 local CHECK_PERCENT = 50         -- the curve the self-test probes with
+local ANSWER_FRAME = "HealerOOMManaAnswer"
+
+-- The three texts of the answer frame, and their order.
+local CODES = { "marker", "no", "yes" }
+local VALUES = { marker = MARKER, no = NO_VALUE, yes = YES_VALUE }
 
 local strategyB = {
     name = "B",
@@ -243,7 +257,7 @@ local strategyB = {
     anyCurve = nil,      -- the curve of "above zero"
     answer = nil,        -- the answer frame: its frame and its font string
     phase = 1,           -- the phase of the last probe
-    proved = false,      -- a probe came back since the last calibration
+    proved = false,      -- the last probe came back and was decoded
 }
 
 -- Whether the player is in combat. An answer that is not true is not
@@ -276,16 +290,18 @@ local function write(probeFrame, value, phase)
     return widthOf(frame)
 end
 
--- Decodes the width of a probe against the calibrated widths of its
--- phase: the answer whose width is within the tolerance, or nil when
--- both answers are that near or neither is.
-local function decode(width, phase)
-    local row = strategyB.widths and strategyB.widths[phase + 1]
-    if row == nil then return nil end
-    local nearNo = math.abs(width - row.no) <= TOLERANCE
-    local nearYes = math.abs(width - row.yes) <= TOLERANCE
-    if nearNo == nearYes then return nil end
-    return nearYes
+-- Decodes the width of the answer frame against the calibrated widths
+-- of its phase: the one text whose width is within the tolerance, or
+-- nil when two texts are that near or none is.
+local function decode(width, row)
+    local found = nil
+    for _, code in ipairs(CODES) do
+        if math.abs(width - row[code]) <= TOLERANCE then
+            if found ~= nil then return nil end
+            found = code
+        end
+    end
+    return found
 end
 
 -- Whether a curve steps where it should, on plain numbers: NO_VALUE
@@ -376,29 +392,31 @@ local function makeFrame(name)
 end
 
 -- Calibration: out of combat, with plain numbers. Measures the width
--- of the answer frame for each answer in each phase, and checks that
--- the four widths can be told apart. Answers true, or false with the
+-- of the answer frame for each text in each phase, and checks that the
+-- six widths can be told apart. Answers true, or false with the
 -- reason. A calibration starts over: a probe must prove B again.
 local function calibrate()
     strategyB.widths = nil
     strategyB.proved = false
-    if strategyB.answer == nil then strategyB.answer = makeFrame("HealerOOMManaAnswer") end
+    if strategyB.answer == nil then strategyB.answer = makeFrame(ANSWER_FRAME) end
     if strategyB.answer == nil then
         strategyB.reason = "the client makes no protected tooltip"
         return false
     end
     local widths, every = {}, {}
     for phase = 0, 1 do
-        local no, trouble = write(strategyB.answer, NO_VALUE, phase)
-        local yes
-        if no ~= nil then yes, trouble = write(strategyB.answer, YES_VALUE, phase) end
-        if no == nil or yes == nil then
+        local row, trouble = {}, nil
+        for _, code in ipairs(CODES) do
+            local width, why = write(strategyB.answer, VALUES[code], phase)
+            row[code], trouble = width, why
+            if width == nil then break end
+        end
+        if trouble ~= nil then
             strategyB.reason = "a width cannot be read: " .. trouble
             return false
         end
-        widths[phase + 1] = { phase = phase, no = no, yes = yes }
-        every[#every + 1] = no
-        every[#every + 2] = yes
+        widths[phase + 1] = row
+        for _, code in ipairs(CODES) do every[#every + 1] = row[code] end
     end
     for first = 1, #every do
         for second = first + 1, #every do
@@ -412,18 +430,29 @@ local function calibrate()
     return true
 end
 
--- One probe: the secret answer of a curve goes to the answer frame
--- with the next phase, the width comes back, and the width is decoded.
--- Answers true, false, or nil when the reading is unreadable.
+-- One probe, in two steps. First the marker: the answer frame is set
+-- to the marker with the next phase, and its width must be the
+-- calibrated width of the marker. Then the secret: the curve evaluates
+-- on the mana, the result goes to the frame, and the width is decoded.
+-- The marker again means that the write did not take. Answers true,
+-- false, or nil when the reading is unverified. B is verified from a
+-- probe that came back, and not from one that did not.
 local function probe(curve)
     if strategyB.answer == nil or strategyB.widths == nil then return nil end
     local phase = 1 - strategyB.phase
     strategyB.phase = phase
+    strategyB.proved = false
+    local row = strategyB.widths[phase + 1]
+    local marker = write(strategyB.answer, MARKER, phase)
+    if marker == nil or math.abs(marker - row.marker) > TOLERANCE then return nil end
     local result = ask(UnitPowerPercent, "player", 0, false, curve)
     if type(result) ~= "number" then return nil end
     local width = write(strategyB.answer, result, phase)
     if width == nil then return nil end
-    return decode(width, phase)
+    local code = decode(width, row)
+    if code ~= "yes" and code ~= "no" then return nil end
+    strategyB.proved = true
+    return code == "yes"
 end
 
 -- Tests strategy B: the guard, the maximum mana, the calibration out of
@@ -494,15 +523,16 @@ function strategyB.failedCast()
     return false
 end
 
--- Strategy B is verified by a probe that came back since the last
--- calibration. The self-test runs that probe, so B is at work only
--- when it is verified.
+-- Strategy B is verified by its last probe: the self-test runs one, so
+-- B is at work only when a probe came back, and a probe that did not
+-- come back leaves the state line saying so.
 function strategyB.verified()
     return strategyB.proved
 end
 
 function strategyB.state()
-    return "strategy B: the curve probe is verified"
+    if strategyB.proved then return "strategy B: the curve probe is verified" end
+    return "strategy B: the curve probe is at work, but its last reading is not verified"
 end
 
 function strategyB.why()
