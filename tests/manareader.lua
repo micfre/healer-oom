@@ -291,6 +291,50 @@ assert(game.curves.made == 11 and reader().Status().strategy == "B",
     'the test after combat must make no curve and keep strategy B at work, not ' .. game.curves.made .. ' curves')
 print('ok - one curve per predicate is made once and kept, across polls and across the test after combat')
 
+-- Calibration refuses widths that cannot be told apart. With a character
+-- width of zero every text is as wide as no text, so the marker, the
+-- "no", and the "yes" of a phase measure the same and B is unavailable.
+-- The report says why. The probe command asks for a test through
+-- SelfTest() on the namespace: when the widths can be told apart again,
+-- the request brings strategy B back. With no combat question strategy
+-- C cannot take over, so the report has no strategy until then.
+game = world(function(w)
+    w.layout.charWidth = 0
+    w:RemoveApi("InCombatLockdown")
+end)
+status = reader().Status()
+assert(status.strategy == nil,
+    'widths that cannot be told apart must mark strategy B unavailable, not ' .. tostring(status.strategy))
+assert(status.detail ~= nil and status.detail:find("B: the widths cannot be told apart", 1, true) ~= nil,
+    'the report must say that the widths cannot be told apart, not "' .. tostring(status.detail) .. '"')
+assert(reader().AtLeast(26) == nil, 'and no predicate may have an answer while the widths cannot be told apart')
+game.layout.charWidth = 7
+reader().SelfTest()
+status = reader().Status()
+assert(status.strategy == "B" and status.verified == true,
+    'a request must test strategy B again, and it must recover when the widths can be told apart, not '
+        .. tostring(status.strategy))
+assert(reader().AtLeast(26) == true, 'and the predicates must answer again')
+print('ok - widths that cannot be told apart mark B unavailable, and a request brings it back')
+
+-- B is tested again when the player leaves combat, and it recovers when
+-- the layout channel reopens. The channel is closed at the login, so C
+-- is at work; the start of combat tests nothing. The reopen alone
+-- changes nothing: the test after combat finds B again.
+game = world(closed)
+assert(reader().Status().strategy == "C", 'with the layout channel closed at the login, strategy C is at work')
+game.layout.secret = false
+game.player.inCombat = true
+game:Fire("PLAYER_REGEN_DISABLED")
+assert(reader().Status().strategy == "C", 'the start of combat must not test the strategies again')
+game.player.inCombat = false
+game:Fire("PLAYER_REGEN_ENABLED")
+status = reader().Status()
+assert(status.strategy == "B" and status.verified == true,
+    'the test after combat must find strategy B again when the layout channel reopens, not ' .. tostring(status.strategy))
+assert(reader().AtLeast(26) == true and reader().AboveZero() == true, 'and the predicates must answer again')
+print('ok - the test after combat brings strategy B back when the layout channel reopens')
+
 -- Before every probe the answer frame is set to a marker, a text that
 -- is no answer, and the width of the marker must come back before the
 -- secret is written. The client may refuse a secret text on a frame
