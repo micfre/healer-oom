@@ -231,6 +231,74 @@ assert(#game.chat.sent == 3 and HealerOOM.Announcer.LastDrop() == nil,
     'exactly one percent is not below the threshold, and the episode ends at 11 and not before')
 print('ok - the re-arm point follows the thresholds of the settings')
 
+-- "Announced" means sent. An episode that is active and not yet sent
+-- keeps raising its line on every poll, and the Announcer drops it with
+-- the reason while the thirty-second gap lasts. So a second episode
+-- that starts inside the gap is not lost: re-arm at the threshold plus
+-- ten and cross again within thirty seconds gives exactly one more
+-- line, at the thirty-second mark.
+game = world()
+mana(game, 20)
+game:Advance(0.5)
+mana(game, 40)
+game:Advance(1)
+mana(game, 20)
+game:Advance(1.5)
+local dropped = HealerOOM.Announcer.LastDrop()
+assert(#game.chat.sent == 1, 'the second episode starts inside the gap: no line yet')
+assert(dropped ~= nil and dropped.kind == "LOW_MANA" and dropped.text == LOW,
+    'the line of the second episode must be dropped, not queued')
+assert(dropped.reason == "repeat gap: this line went out less than 30 seconds ago" and dropped.at == 3.0,
+    'and raised again on every poll: the last drop is on the last poll, at 3.0, not ' .. tostring(dropped.at))
+game:Advance(27)
+dropped = HealerOOM.Announcer.LastDrop()
+assert(#game.chat.sent == 1 and dropped.at == 30.0
+    and dropped.reason == "repeat gap: this line went out less than 30 seconds ago",
+    'the line must stay dropped until the gap is over: the poll at 30.0 is still inside it')
+game:Advance(0.5)
+sent = game.chat.sent
+assert(#sent == 2 and sent[2].text == LOW and sent[2].at == 30.5,
+    'the first poll after the gap must send the line, at 30.5: exactly one more line')
+game:Advance(30)
+assert(#game.chat.sent == 2, 'and once sent, the episode has had its line')
+print('ok - re-arm and cross again within 30 seconds gives exactly one more line, at the 30-second mark')
+
+-- When the mana recovers past the re-arm point while the line waits for
+-- the gap, the episode ends, and the line never goes out.
+game = world()
+mana(game, 20)
+game:Advance(0.5)
+mana(game, 40)
+game:Advance(0.5)
+mana(game, 20)
+game:Advance(1)
+assert(#game.chat.sent == 1 and HealerOOM.Announcer.LastDrop().at == 2.0, 'the second episode is held by the gap at 2.0')
+mana(game, 40)
+game:Advance(30)
+assert(#game.chat.sent == 1, 'the mana recovered past the re-arm point: the held line must never go out')
+print('ok - a held line never goes out when its episode ends')
+
+-- A line held back by a gate goes out when the gate opens. The chat
+-- lockdown drops the line on every poll with its reason, and the monitor
+-- raises it again, so the group hears it on the first poll after the
+-- lockdown ends, while the mana is still low.
+game = world()
+mana(game, 20)
+game.chat.lockdown = true
+game:Advance(5)
+dropped = HealerOOM.Announcer.LastDrop()
+assert(#game.chat.sent == 0 and dropped.reason == "the game blocks addon chat: the chat lockdown is on" and dropped.at == 5.0,
+    'under the lockdown, the line must be dropped on every poll with the reason of the gate')
+game.chat.lockdown = false
+game:Advance(0.5)
+sent = game.chat.sent
+assert(#sent == 1 and sent[1].text == LOW and sent[1].at == 5.5,
+    'the line must go out on the first poll after the lockdown ends, at 5.5')
+game:Advance(5)
+assert(#game.chat.sent == 1 and HealerOOM.Announcer.LastDrop().at == 5.0,
+    'and the episode is announced: nothing is raised or dropped after the line went out')
+print('ok - a line held back by a gate goes out when the gate opens')
+
 -- The sweep over every session of the suite: no line went to Say or to
 -- any chat type but the three channels, no addon message went out, and
 -- nothing was printed.

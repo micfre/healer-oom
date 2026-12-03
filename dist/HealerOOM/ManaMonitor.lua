@@ -31,12 +31,16 @@
 -- one clear line is what the group needs.
 --
 -- "Announced" means sent. The monitor raises a request, and the
--- Announcer calls back when the line went out.
+-- Announcer calls back when the line went out. An episode that is active
+-- and not yet announced raises its request again on every poll, so that
+-- a line held back by a gap or by a gate goes out when the way is free.
+-- The exception is the double crossing, where low mana counts as
+-- announced without a line.
 --
 -- The poll asks only for the predicates it needs: the crossing predicate
--- of each episode that is not active, and "above zero" only when a
--- threshold is crossed. The mana is at its level, so the first poll is
--- a crossing.
+-- of each episode that is not active, the re-arm predicate of each
+-- episode that is active, and "above zero" only when a threshold is
+-- crossed. The mana is at its level, so the first poll is a crossing.
 --
 -- Every request carries a check that says whether the line is still
 -- true: the mana is still under the threshold and above zero.
@@ -107,20 +111,36 @@ local function poll()
     -- The crossings of the episodes that are not active.
     local lowCrossed = not low.active and reader.AtLeast(lowThreshold + 1) == false
     local oomCrossed = not oom.active and reader.AtLeast(oomThreshold) == false
-    if not lowCrossed and not oomCrossed then return end
 
     -- The zero rule: a crossing counts only above zero.
-    if reader.AboveZero() ~= true then return end
+    if (lowCrossed or oomCrossed) and reader.AboveZero() ~= true then
+        lowCrossed, oomCrossed = false, false
+    end
 
+    -- A crossing starts the episode and raises the line. The double
+    -- crossing raises the out-of-mana line only, and low mana counts as
+    -- announced.
+    local raised = {}
     if oomCrossed then
         oom.active = true
-        -- The double crossing: low mana counts as announced.
         if lowCrossed then
             low.active, low.announced = true, true
         end
+        raised.OUT_OF_MANA = true
         raise("OUT_OF_MANA")
-    else
+    elseif lowCrossed then
         low.active = true
+        raised.LOW_MANA = true
+        raise("LOW_MANA")
+    end
+
+    -- An episode that is active and not yet announced raises its line
+    -- again, so that a line held back by a gap or by a gate goes out when
+    -- the way is free.
+    if oom.active and not oom.announced and not raised.OUT_OF_MANA then
+        raise("OUT_OF_MANA")
+    end
+    if low.active and not low.announced and not raised.LOW_MANA then
         raise("LOW_MANA")
     end
 end
