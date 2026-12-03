@@ -356,14 +356,16 @@ function Reader.TakeFailedCast()
     return current.failedCast() == true
 end
 
--- The reader tests itself at login. Some events do not exist on a given
--- build of the client, so every registration goes through a protected
--- call.
+-- The reader tests itself at login and when the player leaves combat.
+-- Some events do not exist on a given build of the client, so every
+-- registration goes through a protected call: without the event, the
+-- reader keeps the strategy it has.
 local events = CreateFrame("Frame")
 pcall(events.RegisterEvent, events, "PLAYER_LOGIN")
+pcall(events.RegisterEvent, events, "PLAYER_REGEN_ENABLED")
 pcall(events.RegisterEvent, events, "UI_ERROR_MESSAGE")
 events:SetScript("OnEvent", function(_, event, errorType, message)
-    if event == "PLAYER_LOGIN" then
+    if event == "PLAYER_LOGIN" or event == "PLAYER_REGEN_ENABLED" then
         Reader.SelfTest()
     elseif event == "UI_ERROR_MESSAGE" then
         hearCast(errorType, message)

@@ -338,3 +338,72 @@ game.player.inCombat = true
 InCombatLockdown = function() error("not ready") end
 game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
 assert(reader().TakeFailedCast() == false, 'a raising InCombatLockdown answers nothing')
+
+-- The reader tests itself again when the player leaves combat, as a
+-- patch or a realm rule can change what the game hides. It tests on
+-- PLAYER_REGEN_ENABLED and on no other moment: not on a poll, and not
+-- when combat starts.
+game = world()
+assert(reader().Status().strategy == "C", 'with the mana secret at the login, strategy C is at work')
+assert(game:Listens("PLAYER_REGEN_ENABLED"), 'the reader must listen for PLAYER_REGEN_ENABLED')
+game.mana.secret = false
+game:Advance(10)
+assert(reader().Status().strategy == "C", 'a poll must not test the strategies again')
+game.player.inCombat = true
+game:Fire("PLAYER_REGEN_DISABLED")
+assert(reader().Status().strategy == "C", 'the start of combat must not test the strategies again')
+game.player.inCombat = false
+game:Fire("PLAYER_REGEN_ENABLED")
+assert(reader().Status().strategy == "A", 'leaving combat must test the strategies again, and find strategy A')
+assert(reader().AtLeast(26) == true, 'and the predicates answer again')
+print('ok - the reader tests itself again when the player leaves combat')
+
+-- The other way round: strategy A at work, the mana turns secret, and
+-- the test after combat moves to strategy C. Until then the guard holds:
+-- the predicates answer nothing and nothing raises.
+game = world(function(w) w.mana.secret = false end)
+game.mana.secret = true
+game:Advance(10)
+assert(reader().Status().strategy == "A" and reader().AtLeast(26) == nil,
+    'until the next test, strategy A stays at work and answers nothing')
+game.player.inCombat = true
+game:Fire("PLAYER_REGEN_DISABLED")
+game.player.inCombat = false
+game:Fire("PLAYER_REGEN_ENABLED")
+assert(reader().Status().strategy == "C", 'the test after combat must find strategy C')
+assert(game.printed and #game.printed == 0 and #game.chat.sent == 0, 'and nothing went out or was printed on the way')
+print('ok - after combat the reader moves from strategy A to strategy C when the mana turns secret')
+
+-- The event may be absent on a build. The addon loads, strategy A keeps
+-- working, and the test after combat simply does not come.
+game = world(function(w)
+    w.mana.secret = false
+    w:RemoveEvent("PLAYER_REGEN_ENABLED")
+end)
+assert(game:Listens("PLAYER_REGEN_ENABLED") == false, 'the client refuses an event that its build lacks')
+assert(reader().Status().strategy == "A" and reader().AtLeast(26) == true, 'without the event, strategy A works as before')
+game.mana.secret = true
+game.player.inCombat = true
+game:Fire("PLAYER_REGEN_DISABLED")
+game.player.inCombat = false
+game:Fire("PLAYER_REGEN_ENABLED")
+assert(reader().Status().strategy == "A" and reader().AtLeast(26) == nil, 'without the event, no test comes, and the guard still holds')
+print('ok - a build without PLAYER_REGEN_ENABLED loads, and the reader keeps its strategy')
+
+-- With no strategy available the reader reports no answer, and the
+-- death line still goes out: the addon is never dead. A failed cast is
+-- no answer, and nothing raises.
+game = world(function(w) w:RemoveApi("InCombatLockdown") end)
+assert(reader().Status().strategy == nil, 'with the mana secret and no combat question, no strategy is at work')
+game.player.inCombat = true
+game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
+game.player.dead = true
+game:Fire("PLAYER_DEAD")
+game:Advance(0.5)
+local sent = game.chat.sent
+assert(#sent == 1 and sent[1].text == "Healer has died." and sent[1].at == 0.5,
+    'with no strategy, the group must still hear of the death, at 0.5')
+assert(reader().TakeFailedCast() == false, 'and a failed cast is still no answer')
+game:Advance(10)
+assert(#game.chat.sent == 1 and #game.printed == 0, 'and nothing else goes out')
+print('ok - with no strategy available the reader reports no answer, and the death line still goes out')
