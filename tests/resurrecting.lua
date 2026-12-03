@@ -329,3 +329,68 @@ game:Advance(0.5)
 assert(#game.chat.sent == 1 and game.chat.sent[1].text == "Resurrecting a group member.",
     'an empty recipient must not go into the line: "a group member" replaces %t')
 print('ok - a recipient that is absent or empty names the target or a group member, never an empty name')
+
+-- "At that moment" is the cast start. The target is a dead player when
+-- the cast starts and living when the line goes out: the line keeps the
+-- name. The target is living when the cast is sent and dead when the
+-- cast starts: the line has the name.
+game = world()
+game.target.exists, game.target.isPlayer, game.target.dead, game.target.name = true, true, true, "Rogue"
+resurrect(game, game.secret:Wrap("Tank"))
+game.target.dead = false
+game:Advance(0.5)
+assert(#game.chat.sent == 1 and game.chat.sent[1].text == "Resurrecting Rogue.",
+    'the target is looked at when the cast starts: a target living by the line does not change it')
+game = world()
+game.target.exists, game.target.isPlayer, game.target.dead, game.target.name = true, true, false, "Rogue"
+castSent(game, game.secret:Wrap("Tank"), "cast-1", RESURRECTION)
+game.target.dead = true
+castStarted(game, "cast-1", RESURRECTION)
+game:Advance(0.5)
+assert(#game.chat.sent == 1 and game.chat.sent[1].text == "Resurrecting Rogue.",
+    'the target is looked at when the cast starts, not when the cast was sent')
+print('ok - the target is looked at when the cast starts')
+
+-- The target rule asks the game three things: whether the target is a
+-- player, whether it is dead, and its name. Each goes through a type
+-- check and a protected call. A build without one of them, or a client
+-- that raises on the call, leaves the rule without an answer, and "a
+-- group member" replaces %t: the addon never guesses. The line still
+-- goes out, because the resurrection is news either way.
+local TARGET_APIS = { "UnitIsPlayer", "UnitIsDeadOrGhost", "UnitName" }
+local function namesNobody(game, when)
+    game.target.exists, game.target.isPlayer, game.target.dead, game.target.name = true, true, true, "Rogue"
+    resurrect(game, game.secret:Wrap("Tank"))
+    game:Advance(0.5)
+    assert(#game.chat.sent == 1 and game.chat.sent[1].text == "Resurrecting a group member.",
+        'when ' .. when .. ', a hidden recipient must name a group member, and the line must still go out')
+end
+for _, api in ipairs(TARGET_APIS) do
+    namesNobody(world(nil, function(w) w:RemoveApi(api) end), 'the build has no ' .. api)
+end
+for _, api in ipairs(TARGET_APIS) do
+    local game = world()
+    local original = _G[api]
+    _G[api] = function() error(api .. ": the client refused") end
+    namesNobody(game, api .. ' raises')
+    _G[api] = original
+end
+print('ok - the target rule asks the game through type checks and protected calls, and names nobody without an answer')
+
+-- A build without the secret guard proves no value plain. The guard is
+-- the only way to know a cast ID, a spell ID, or a recipient, so no
+-- cast is recorded there and no resurrecting line goes out. Nothing
+-- raises. The death line needs no guard and still goes out: the addon
+-- is not dead as a whole.
+game = world(nil, function(w) w:RemoveApi("issecretvalue") end)
+game.target.exists, game.target.isPlayer, game.target.dead, game.target.name = true, true, true, "Rogue"
+resurrect(game, "Tank")
+game:Advance(1)
+assert(#game.chat.sent == 0 and #game.printed == 0,
+    'a build without the secret guard must send no resurrecting line: nothing is proven plain there')
+game.player.dead = true
+game:Fire("PLAYER_DEAD")
+game:Advance(0.5)
+assert(#game.chat.sent == 1 and game.chat.sent[1].text == "Healer has died.",
+    'the death line needs no guard and must still go out')
+print('ok - a build without the secret guard sends no resurrecting line, and the death line still goes out')
