@@ -9,7 +9,7 @@ The repository has offline Lua suites and one luacheck run. The suites load the 
 Run every command from the repository root before you send a pull request. You need Lua 5.1 and luacheck. If your machine has neither, Docker runs the same work. The CI workflow runs these Docker commands on every push and pull request:
 
 ```sh
-set -e; for suite in runtime simulation manifest; do docker run --rm -v "$PWD:/w" -w /w nickblah/lua:5.1 lua "tests/$suite.lua"; done
+set -e; for suite in runtime simulation context announcer death manifest; do docker run --rm -v "$PWD:/w" -w /w nickblah/lua:5.1 lua "tests/$suite.lua"; done
 docker run --rm -v "$PWD:/w" -w /w pipelinecomponents/luacheck luacheck dist/HealerOOM
 ```
 

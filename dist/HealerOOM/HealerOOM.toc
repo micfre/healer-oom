@@ -7,6 +7,22 @@
 ## SavedVariables: HealerOOMDB
 
 # Core owns the namespace, the constants, the defaults, the setters that
-# validate every setting, and the load of the saved table. Every later
-# module hangs off what Core prepares, so it loads first.
+# validate every setting, the load of the saved table, and the poll
+# timer. Every later module hangs off what Core prepares, so it loads
+# first.
 Core.lua
+
+# Context evaluates the gates and answers whether a line may go out. It
+# needs the constants of Core and nothing else, and the Announcer asks it,
+# so it loads before every module that raises a line.
+Context.lua
+
+# The DeathMonitor raises the death request on PLAYER_DEAD and re-arms
+# when the player is alive again. It raises through the Announcer when an
+# event comes, long after every file loaded, so their order is free; the
+# specification lists it before the Announcer.
+DeathMonitor.lua
+
+# The Announcer is the only module that sends chat. It asks Context
+# before every send, and every monitor raises its line through it.
+Announcer.lua

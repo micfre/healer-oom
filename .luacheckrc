@@ -16,4 +16,17 @@ globals = {
     "SLASH_OOM2",
     -- Game services that the addon reads.
     "CreateFrame",
+    "C_Timer",
+    "GetTime",
+    "UnitGroupRolesAssigned",
+    "IsInGroup",
+    "IsInRaid",
+    "GetNumGroupMembers",
+    "IsInInstance",
+    "C_PvP",
+    "GetChannelName",
+    "UnitIsDeadOrGhost",
+    "C_ChatInfo",
+    "C_RestrictedActions",
+    "Enum",
 }

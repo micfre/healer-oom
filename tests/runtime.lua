@@ -200,6 +200,15 @@ assert(HealerOOM.GetSetting("channel") == "PARTY" and HealerOOM.GetSetting("grou
     'the getter answers what the setters stored')
 HealerOOMDB.lowManaThreshold = 99
 assert(HealerOOM.GetSetting("lowManaThreshold") == 25, 'the getter answers the default for a value that went wrong')
+-- A switch that is off is a false value, and it must come back as false.
+-- The master switch off must read back as off, or every gate would pass.
+HealerOOM.SetSetting("enabled", false)
+assert(HealerOOM.GetSetting("enabled") == false,
+    'the getter must answer false for a switch that is off, not its default')
+HealerOOM.SetSetting("announceDeath", false)
+assert(HealerOOM.GetSetting("announceDeath") == false,
+    'the getter must answer false for an announcement that is switched off')
+HealerOOM.SetSetting("enabled", true)
 assert(HealerOOM.SetSetting("nope", 1) == nil and HealerOOMDB.nope == nil, 'a setting that does not exist stores nothing')
 assert(HealerOOM.GetSetting("nope") == nil, 'a setting that does not exist answers nil')
 print('ok - the setters validate every kind of setting and write the saved table at once')
@@ -235,5 +244,37 @@ assert(without:Listens("ADDON_LOADED") == false, 'the client refuses an event th
 without:Login()
 assert(HealerOOMDB == nil, 'a missing ADDON_LOADED costs the load of the saved table, and nothing else')
 print('ok - the registration of an absent event raises nothing: the addon still loads')
+
+-- The poll timer. Core owns it: one ticker at half a second that starts on
+-- PLAYER_LOGIN, when the player is in the world, and hands each tick to the
+-- modules that need one. A module registers a poller on the namespace. The
+-- clock of the simulation moves the ticker, and the suite reads the ticks.
+local polled = {}
+local ticking = dofile('tests/addon.lua')()
+HealerOOM.OnPoll(function(now) polled[#polled + 1] = now end)
+ticking:Advance(2)
+assert(#polled == 0, 'the poll must wait for PLAYER_LOGIN')
+ticking:Login()
+ticking:Advance(2)
+assert(#polled == 4, 'the poll must tick every half second, not ' .. #polled)
+-- The login happened at two seconds, so the ticks land at two and a half,
+-- three, three and a half, and four.
+assert(polled[1] == 2.5 and polled[2] == 3 and polled[3] == 3.5 and polled[4] == 4,
+    'each poll must carry the time of its tick')
+print('ok - the poll timer ticks every half second from PLAYER_LOGIN, and not before')
+
+-- The timer API may be absent on a build. The addon reaches it through a
+-- type check and a protected call, so the poll stays silent and the rest
+-- of the addon still loads and runs.
+for _, missing in ipairs({ "C_Timer.NewTicker", "C_Timer" }) do
+    local quiet = dofile('tests/addon.lua')(function(world) world:RemoveApi(missing) end)
+    local ticks = 0
+    HealerOOM.OnPoll(function() ticks = ticks + 1 end)
+    quiet:Login()
+    quiet:Advance(5)
+    assert(ticks == 0 and quiet:Listens('PLAYER_LOGIN'),
+        'without ' .. missing .. ' the poll must stay silent, and the addon must still listen for PLAYER_LOGIN')
+end
+print('ok - a build without the timer API polls nothing and raises nothing')
 
 

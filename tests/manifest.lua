@@ -23,6 +23,9 @@ local DIRECTIVES = {
 -- adds its name here, at its place in the order, and the manifest.
 local FILES = {
     "Core.lua",
+    "Context.lua",
+    "DeathMonitor.lua",
+    "Announcer.lua",
 }
 
 local function readAll(path)
@@ -109,6 +112,21 @@ for _, file in ipairs(listed) do
     assert(chunk, "a listed file must exist and must compile on Lua 5.1: " .. file .. ": " .. tostring(err))
 end
 print("ok - every listed file exists and compiles on the Lua 5.1 interpreter")
+
+-- The Announcer is the only module that sends chat. Every file of the
+-- manifest is scanned for the chat-send API of the game, comments
+-- included, so the name cannot slip into another module.
+local sender = nil
+for _, file in ipairs(listed) do
+    local text = readAll(ADDON_DIR .. "/" .. file)
+    if text:find("SendChatMessage", 1, true) then
+        assert(file == "Announcer.lua",
+            "only the Announcer may mention the chat-send API of the game, not " .. file)
+        sender = file
+    end
+end
+assert(sender == "Announcer.lua", "the Announcer must be the one file that mentions the chat-send API")
+print("ok - only the Announcer mentions the chat-send API")
 
 -- The installer copies the whole folder. So the folder holds the
 -- manifest and the listed files, and nothing else: no leftover file, no

@@ -292,7 +292,8 @@ print('ok - the printer records print and DEFAULT_CHAT_FRAME:AddMessage, with th
 -- The event furnace. A frame registers for a game event, and game:Fire
 -- delivers the event to the frames that asked for it, in creation
 -- order, with the frame and the payload. A frame that did not register
--- hears nothing.
+-- hears nothing. The addon is loaded in this session and may listen for
+-- real events itself, so the event that nobody hears is a made-up one.
 local first, second, third = CreateFrame("Frame"), CreateFrame("Frame"), CreateFrame("Frame")
 local heard = {}
 local function listener(label)
@@ -300,29 +301,29 @@ local function listener(label)
         heard[#heard + 1] = label .. ":" .. event .. ":" .. table.concat({ ... }, ",")
     end
 end
-first:RegisterEvent("PLAYER_DEAD")
-second:RegisterEvent("PLAYER_DEAD")
-second:RegisterEvent("PLAYER_ALIVE")
+first:RegisterEvent("SIM_DEAD")
+second:RegisterEvent("SIM_DEAD")
+second:RegisterEvent("SIM_ALIVE")
 first:SetScript("OnEvent", listener("first"))
 second:SetScript("OnEvent", listener("second"))
 third:SetScript("OnEvent", listener("third"))
-assert(game:Listens("PLAYER_DEAD") == true, 'an event that a frame registered is listened for')
-assert(game:Listens("PLAYER_UNGHOST") == false, 'an event that no frame registered is not listened for')
-assert(first:IsEventRegistered("PLAYER_DEAD") == true and first:IsEventRegistered("PLAYER_ALIVE") == false,
+assert(game:Listens("SIM_DEAD") == true, 'an event that a frame registered is listened for')
+assert(game:Listens("AN_EVENT_NO_FRAME_REGISTERS") == false, 'an event that no frame registered is not listened for')
+assert(first:IsEventRegistered("SIM_DEAD") == true and first:IsEventRegistered("SIM_ALIVE") == false,
     'IsEventRegistered must answer per event')
-game:Fire("PLAYER_DEAD")
-assert(table.concat(heard, "|") == "first:PLAYER_DEAD:|second:PLAYER_DEAD:",
+game:Fire("SIM_DEAD")
+assert(table.concat(heard, "|") == "first:SIM_DEAD:|second:SIM_DEAD:",
     'Fire must reach the frames that registered, in creation order, with frame and event')
 heard = {}
-game:Fire("PLAYER_ALIVE", "extra")
-assert(table.concat(heard, "|") == "second:PLAYER_ALIVE:extra",
+game:Fire("SIM_ALIVE", "extra")
+assert(table.concat(heard, "|") == "second:SIM_ALIVE:extra",
     'Fire must pass the payload on, and only to the frames that registered')
-second:UnregisterEvent("PLAYER_DEAD")
+second:UnregisterEvent("SIM_DEAD")
 heard = {}
-game:Fire("PLAYER_DEAD")
-assert(table.concat(heard, "|") == "first:PLAYER_DEAD:", 'UnregisterEvent must stop the delivery')
+game:Fire("SIM_DEAD")
+assert(table.concat(heard, "|") == "first:SIM_DEAD:", 'UnregisterEvent must stop the delivery')
 first:UnregisterAllEvents()
-assert(game:Listens("PLAYER_DEAD") == false, 'UnregisterAllEvents must remove every registration')
+assert(game:Listens("SIM_DEAD") == false, 'UnregisterAllEvents must remove every registration')
 print('ok - the furnace delivers an event to the frames that registered, in order, with the payload')
 
 -- Unit events. RegisterUnitEvent limits the delivery to the units it
