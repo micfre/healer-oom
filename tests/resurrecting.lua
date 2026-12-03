@@ -524,13 +524,15 @@ print('ok - the 30-second repeat gap does not hold the resurrecting line')
 -- clears the waiting lines, because no other line goes out while the
 -- player is dead. Here the out-of-mana line goes out first, and the low
 -- mana line, raised through the request interface of the Announcer as
--- the death suite does, waits behind it. A resurrection cast starts a
--- moment later. The cast drops nothing: the low mana line is still in
--- the queue. The resurrecting line has the higher priority and goes out
--- next, three seconds after the out-of-mana line. The low mana line is
--- dropped on the poll after that, as too old, with that reason and at
--- that time, as any line that waited is.
-game = world()
+-- the death suite does, waits behind it. The mana is plain, so that
+-- gate 9 passes for both mana lines and only the queue decides. A
+-- resurrection cast starts a moment later. The cast drops nothing: the
+-- low mana line is still in the queue. The resurrecting line has the
+-- higher priority and goes out next, three seconds after the
+-- out-of-mana line. The low mana line is dropped on the poll after
+-- that, as too old, with that reason and at that time, as any line that
+-- waited is.
+game = world(nil, function(w) w.mana.secret = false end)
 HealerOOM.Announcer.Request("OUT_OF_MANA", "Healer is OOM.")
 game:Advance(0.5)
 HealerOOM.Announcer.Request("LOW_MANA", "Healer is low mana.")
