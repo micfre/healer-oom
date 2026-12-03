@@ -4,13 +4,15 @@
 -- Order: a service may use what the services before it installed. The
 -- clock comes first because recorders stamp their lines with its time,
 -- the secret service comes before the frames whose widths may be
--- secret, and the frames come before the events that register on them.
+-- secret, the frames come before the events that register on them, and
+-- the casts come after the units whose records they read.
 return {
     "clock",
     "secret",
     "ui",
     "events",
     "unit",
+    "cast",
     "group",
     "instance",
     "messages",
