@@ -404,3 +404,92 @@ game:Advance(0.5)
 assert(#game.chat.sent == 1 and game.chat.sent[1].text == "Healer is low mana." and game.chat.sent[1].at == 1.5,
     'the new threshold must apply on the next poll: the line must go out at 1.5')
 print('ok - a threshold change takes effect on the next poll, without a reload')
+
+-- The message boxes. Each announcement row carries one, under its note.
+-- The box holds at most 120 letters. It shows the saved message: the
+-- default comes in grey, as the hint of an empty box, and a message of
+-- the player's own comes in the normal colour. Every change writes
+-- through the setter, which takes the line breaks out, and an empty
+-- message falls back to the default.
+local MESSAGE_ROWS = {
+    { "Low mana", "lowManaMessage", "Healer is low mana." },
+    { "Out of mana", "oomMessage", "Healer is OOM." },
+    { "Death", "deathMessage", "Healer has died." },
+    { "Resurrecting", "resurrectMessage", "Resurrecting %t." },
+}
+local function grey(box)
+    local r, g, b = box:GetTextColor()
+    return r == 0.5 and g == 0.5 and b == 0.5
+end
+local function white(box)
+    local r, g, b = box:GetTextColor()
+    return r == 1 and g == 1 and b == 1
+end
+game = world()
+for _, entry in ipairs(MESSAGE_ROWS) do
+    local box = control(rowByLabel(entry[1]), "EditBox")
+    assert(box ~= nil, 'the row "' .. entry[1] .. '" must carry a message box')
+    assert(box:GetMaxLetters() == 120, 'the message box of "' .. entry[1] .. '" must hold at most 120 letters')
+    assert(box:GetText() == entry[3], 'the message box of "' .. entry[1] .. '" must show the default, not "' .. tostring(box:GetText()) .. '"')
+    assert(grey(box), 'the default must come in grey, as the hint of an empty box')
+end
+game = world({ lowManaMessage = "Mana is short.", deathMessage = "I am down." })
+assert(control(rowByLabel("Low mana"), "EditBox"):GetText() == "Mana is short."
+    and white(control(rowByLabel("Low mana"), "EditBox")),
+    'a message of the player\'s own must show in the normal colour')
+assert(control(rowByLabel("Death"), "EditBox"):GetText() == "I am down."
+    and white(control(rowByLabel("Death"), "EditBox")),
+    'the second message of the player\'s own must show in the normal colour too')
+assert(control(rowByLabel("Out of mana"), "EditBox"):GetText() == "Healer is OOM."
+    and grey(control(rowByLabel("Out of mana"), "EditBox")),
+    'an announcement the player did not change keeps the grey hint')
+-- A wrong saved value never reaches the page: Core put the default in
+-- its place, and a long message was cut at the limit.
+game = world({ oomMessage = "", lowManaMessage = string.rep("y", 130) })
+assert(control(rowByLabel("Out of mana"), "EditBox"):GetText() == "Healer is OOM."
+    and grey(control(rowByLabel("Out of mana"), "EditBox")), 'a saved empty message must show its default')
+assert(control(rowByLabel("Low mana"), "EditBox"):GetText() == string.rep("y", 120),
+    'a saved message over the limit must show its first 120 letters')
+print('ok - every announcement row carries a message box, and the default shows in grey as the hint')
+
+-- A player types. Focusing a box that shows the hint empties it, so
+-- the typing starts fresh. Each letter writes through the setter at
+-- once. The limit of the client stops the text at 120 letters, and the
+-- saved message never runs past it. The other boxes keep their hints.
+game = world()
+local box = control(rowByLabel("Death"), "EditBox")
+box:SetFocus()
+assert(box:GetText() == "" and HealerOOMDB.deathMessage == "Healer has died.",
+    'focusing a box that shows the hint must empty it, and the default must stay saved')
+box:Type("I")
+assert(box:GetText() == "I" and HealerOOMDB.deathMessage == "I" and white(box),
+    'each letter must write through the setter at once')
+box:Type(string.rep("x", 130))
+assert(box:GetText() == "I" .. string.rep("x", 119) and HealerOOMDB.deathMessage == "I" .. string.rep("x", 119),
+    'the text must stop at 120 letters, on the page and in the saved table')
+box:ClearFocus()
+assert(box:GetText() == "I" .. string.rep("x", 119) and white(box),
+    'a message of the player\'s own must stay after the focus leaves')
+assert(control(rowByLabel("Resurrecting"), "EditBox"):GetText() == "Resurrecting %t."
+    and grey(control(rowByLabel("Resurrecting"), "EditBox")), 'typing in one box must leave the others alone')
+print('ok - typing writes through the setter letter by letter and stops at 120 letters')
+
+-- Line breaks come out, through the setter. The box then shows the
+-- line that will go out.
+game = world()
+box = control(rowByLabel("Low mana"), "EditBox")
+box:SetFocus()
+enter(box, "Line one\nLine two.")
+assert(HealerOOMDB.lowManaMessage == "Line oneLine two.",
+    'the line break must come out through the setter, not "' .. HealerOOMDB.lowManaMessage .. '"')
+box:ClearFocus()
+assert(box:GetText() == "Line oneLine two.", 'the box must show the line that will go out')
+-- An empty message falls back to the default, and the default comes
+-- back as the grey hint once the box is left.
+box:SetFocus()
+enter(box, "")
+assert(HealerOOMDB.lowManaMessage == "Healer is low mana.", 'an empty message must fall back to the default')
+box:ClearFocus()
+assert(box:GetText() == "Healer is low mana." and grey(box),
+    'a cleared and left box must show the default again, in grey')
+print('ok - line breaks come out, and an empty message falls back to the default and its grey hint')

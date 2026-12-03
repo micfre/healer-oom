@@ -61,10 +61,20 @@ local NOTE_Y = -18
 local SLIDER_Y = -64
 local SLIDER_WIDTH = 200
 local SLIDER_HEIGHT = 16
+local BOX_Y = -38
+local BOX_WIDTH = 300
+local BOX_HEIGHT = 20
+local BOX_X = 100
 
 -- The atlas of the thumb of the client's own sliders. The slider is
 -- built by hand, without a Blizzard template, and takes the same thumb.
 local THUMB = "Minimal_SliderBar_Button"
+
+-- The colours of the text of a message box: grey for the hint, which is
+-- the default standing in for an empty message, and white for a message
+-- of the player's own.
+local HINT_RED, HINT_GREEN, HINT_BLUE = 0.5, 0.5, 0.5
+local OWN_RED, OWN_GREEN, OWN_BLUE = 1, 1, 1
 
 -- The page, the category its registration answered, and whether the
 -- category is under AddOns.
@@ -83,6 +93,10 @@ local checks = {}
 -- value, and a flag that keeps the slider quiet while the page puts it
 -- on a value.
 local sliders = {}
+
+-- The message boxes of the page, by setting: the box, and flags for
+-- the hint it shows and for the moments the page sets its text.
+local boxes = {}
 
 -- Makes a frame of a widget type on the first template the build has,
 -- through protected calls: a template the build lacks makes CreateFrame
@@ -198,6 +212,66 @@ local function addSlider(record, setting, range)
     sliders[setting] = entry
 end
 
+-- Shows a saved message in its box. The default is the hint of an empty
+-- box and comes in grey; a message of the player's own is text and
+-- comes in white. The box is quiet while the page sets its text, so
+-- showing a message writes nothing back.
+local function showMessage(entry, message)
+    entry.hint = message == ns.DEFAULTS[entry.setting]
+    entry.quiet = true
+    entry.box:SetText(message)
+    entry.quiet = false
+    if entry.hint then
+        entry.box:SetTextColor(HINT_RED, HINT_GREEN, HINT_BLUE, 1)
+    else
+        entry.box:SetTextColor(OWN_RED, OWN_GREEN, OWN_BLUE, 1)
+    end
+end
+
+-- Puts the message box of an announcement on a row, under its note,
+-- with a label at its left. The client cuts the text at the limit of
+-- letters, which is the limit of a line. Every change writes through
+-- the setter, which takes the line breaks out and puts the default in
+-- the place of an empty message. A box that shows the hint is empty:
+-- focus empties it for real, so the typing starts fresh. When the focus
+-- leaves, the box shows the saved message again.
+local function addMessage(record, setting)
+    local frame = create("EditBox", record.frame, "InputBoxTemplate")
+    if frame == nil then return end
+    frame:SetPoint("TOPLEFT", record.frame, "TOPLEFT", BOX_X, BOX_Y)
+    frame:SetSize(BOX_WIDTH, BOX_HEIGHT)
+    frame:SetMaxLetters(ns.MESSAGE_LIMIT)
+    text(record.frame, GameFontHighlight, TEXT_X, BOX_Y + 3):SetText("Message")
+
+    local entry = { box = frame, setting = setting, quiet = false, hint = false }
+    frame:SetScript("OnEditFocusGained", function(self)
+        if not entry.hint then return end
+        entry.hint = false
+        entry.quiet = true
+        self:SetText("")
+        entry.quiet = false
+        self:SetTextColor(OWN_RED, OWN_GREEN, OWN_BLUE, 1)
+    end)
+    frame:SetScript("OnTextChanged", function(self)
+        if entry.quiet then return end
+        ns.SetSetting(setting, self:GetText())
+    end)
+    frame:SetScript("OnEditFocusLost", function()
+        showMessage(entry, ns.GetSetting(setting))
+    end)
+    boxes[setting] = entry
+end
+
+-- Makes an announcement row: its switch, its message box, and, for a
+-- mana line, the slider of its threshold.
+local function announcement(kind, label, note, threshold, range)
+    local info = ns.ANNOUNCEMENTS[kind]
+    local record = row(threshold ~= nil and SLIDER_ROW or BOX_ROW, label, note)
+    addCheck(record, info.switch)
+    addMessage(record, info.message)
+    if threshold ~= nil then addSlider(record, threshold, range) end
+end
+
 -- Puts every control of the page on the saved value of its setting,
 -- read through the getter. The page is built on the saved table, and
 -- OnRefresh runs it again each time the options window shows the page.
@@ -207,6 +281,9 @@ local function sync()
     end
     for setting, entry in pairs(sliders) do
         showThreshold(entry, ns.GetSetting(setting))
+    end
+    for setting, entry in pairs(boxes) do
+        showMessage(entry, ns.GetSetting(setting))
     end
 end
 
@@ -229,16 +306,13 @@ local function build()
         "Announce only in a dungeon or a raid. Open-world groups stay quiet."), "onlyInInstance")
     addCheck(row(CHECK_ROW, "Announce in arenas",
         "Arena lines pass only when this is on. A battleground never gets a line."), "announceInArenas")
-    local low = row(SLIDER_ROW, "Low mana", "The line goes out when your mana is at or below the threshold.")
-    addCheck(low, "announceLowMana")
-    addSlider(low, "lowManaThreshold", ns.LOW_MANA_THRESHOLD)
-    local oom = row(SLIDER_ROW, "Out of mana", "The line goes out when your mana falls below the threshold.")
-    addCheck(oom, "announceOutOfMana")
-    addSlider(oom, "oomThreshold", ns.OOM_THRESHOLD)
-    addCheck(row(BOX_ROW, "Death", "The line goes out once each time you die."), "announceDeath")
-    addCheck(row(BOX_ROW, "Resurrecting",
-        "The line goes out when you start a resurrection on another player. %t becomes the player's name."),
-        "announceResurrect")
+    announcement("LOW_MANA", "Low mana", "The line goes out when your mana is at or below the threshold.",
+        "lowManaThreshold", ns.LOW_MANA_THRESHOLD)
+    announcement("OUT_OF_MANA", "Out of mana", "The line goes out when your mana falls below the threshold.",
+        "oomThreshold", ns.OOM_THRESHOLD)
+    announcement("DEATH", "Death", "The line goes out once each time you die.")
+    announcement("RESURRECT", "Resurrecting",
+        "The line goes out when you start a resurrection on another player. %t becomes the player's name.")
     row(MACRO_ROW, "Manual announce", "Put this text in a macro to send the out-of-mana line with a key press:")
     row(STATUS_ROW, "Status", "What the addon does now, and which gate fails. It refreshes while the page is open.")
     row(CHECK_ROW, "Defaults", "The button asks for a second click, then puts every setting back to its default.")
