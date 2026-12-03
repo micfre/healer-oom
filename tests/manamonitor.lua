@@ -299,6 +299,163 @@ assert(#game.chat.sent == 1 and HealerOOM.Announcer.LastDrop().at == 5.0,
     'and the episode is announced: nothing is raised or dropped after the line went out')
 print('ok - a line held back by a gate goes out when the gate opens')
 
+-- A line that waits for its turn is checked again, and dropped when it is
+-- no longer true. The low mana line goes out at 0.5. The mana drops
+-- below the out-of-mana threshold at 1.0, and that line waits for the
+-- three seconds. The healer drinks at 1.5: the line is dropped on that
+-- poll, and never sent.
+game = world()
+mana(game, 20)
+game:Advance(0.5)
+mana(game, 4)
+game:Advance(0.5)
+assert(#game.chat.sent == 1, 'the out-of-mana line waits for the three seconds between two lines')
+mana(game, 60)
+game:Advance(0.5)
+local dropped = HealerOOM.Announcer.LastDrop()
+assert(#game.chat.sent == 1 and dropped.kind == "OUT_OF_MANA" and dropped.reason == "it is no longer true" and dropped.at == 1.5,
+    'a waiting line must be dropped on the first poll after it stopped being true, at 1.5')
+game:Advance(10)
+assert(#game.chat.sent == 1, 'and it must never go out')
+-- The zero rule holds for a waiting line too: the mana falls to exactly
+-- zero while the line waits, and the line is dropped.
+game = world()
+mana(game, 20)
+game:Advance(0.5)
+mana(game, 4)
+game:Advance(0.5)
+mana(game, 0)
+game:Advance(0.5)
+dropped = HealerOOM.Announcer.LastDrop()
+assert(#game.chat.sent == 1 and dropped.kind == "OUT_OF_MANA" and dropped.reason == "it is no longer true" and dropped.at == 1.5,
+    'a waiting line must be dropped when the mana reaches exactly zero, at 1.5')
+game:Advance(10)
+assert(#game.chat.sent == 1, 'and it must never go out at zero mana')
+print('ok - a waiting mana line is dropped when it is no longer true, or when the mana reaches zero')
+
+-- The lines go out in combat and out of combat.
+for _, inCombat in ipairs({ false, true }) do
+    local game = world()
+    game.player.inCombat = inCombat
+    mana(game, 20)
+    game:Advance(0.5)
+    mana(game, 4)
+    game:Advance(3)
+    local sent = game.chat.sent
+    assert(#sent == 2 and sent[1].text == LOW and sent[1].at == 0.5 and sent[2].text == OOM and sent[2].at == 3.5,
+        'in combat = ' .. tostring(inCombat) .. ', both lines must go out, at 0.5 and at 3.5')
+end
+print('ok - the mana lines go out in combat and out of combat')
+
+-- The lines are the saved messages, and they go to the channel of the
+-- settings: Raid with the chat type RAID, and a custom channel by name.
+game = world({ lowManaMessage = "Mana is going.", oomMessage = "No mana." })
+mana(game, 20)
+game:Advance(0.5)
+mana(game, 4)
+game:Advance(3)
+assert(game.chat.sent[1].text == "Mana is going." and game.chat.sent[2].text == "No mana.",
+    'the lines must be the saved messages')
+game = world({ channel = "RAID", groupType = "RAID" })
+game.group:SetRaid(8)
+mana(game, 3)
+game:Advance(0.5)
+assert(game.chat.sent[1].text == OOM and game.chat.sent[1].type == "RAID" and game.chat.sent[1].target == nil,
+    'the out-of-mana line must go to the Raid channel in a raid')
+game = world({ channel = "CUSTOM", customChannel = "healercd" })
+game.chat:Join("healercd")
+mana(game, 20)
+game:Advance(0.5)
+assert(game.chat.sent[1].type == "CHANNEL" and game.chat.sent[1].target == "healercd",
+    'the low mana line must go to the custom channel, by name')
+print('ok - the lines are the saved messages, and they go to the configured channel')
+
+-- A mana line is dropped with a reason when the reader has no answer:
+-- gate 9. The monitor raises nothing then, because no predicate answers.
+-- A mana line that reaches the Announcer all the same, as the manual
+-- announce can, is dropped on its poll with the reason of the gate. The
+-- death line still goes out.
+game = world(nil, function(w)
+    w.mana.secret = true
+    w:RemoveApi("InCombatLockdown")
+end)
+mana(game, 20)
+game:Advance(2)
+assert(#game.chat.sent == 0 and HealerOOM.Announcer.LastDrop() == nil, 'with no answer, the monitor raises nothing, and nothing is dropped')
+HealerOOM.Announcer.Request("LOW_MANA", LOW)
+HealerOOM.Announcer.Request("OUT_OF_MANA", OOM)
+game:Advance(0.5)
+dropped = HealerOOM.Announcer.LastDrop()
+assert(#game.chat.sent == 0 and dropped.kind == "LOW_MANA" and dropped.text == LOW and dropped.at == 0.5 + 2,
+    'a mana line without an answer must be dropped, not sent')
+assert(dropped.reason == "the mana cannot be read: no strategy works",
+    'the reason must be the one of gate 9, not "' .. tostring(dropped.reason) .. '"')
+game.player.dead = true
+game:Fire("PLAYER_DEAD")
+game:Advance(0.5)
+assert(#game.chat.sent == 1 and game.chat.sent[1].text == "Healer has died." and game.chat.sent[1].at == 3.0,
+    'and the death line still goes out, at 3.0')
+-- Under strategy C the out-of-mana line has an answer and the low mana
+-- line has none.
+game = world(nil, function(w) w.mana.secret = true end)
+HealerOOM.Announcer.Request("LOW_MANA", LOW)
+game:Advance(0.5)
+dropped = HealerOOM.Announcer.LastDrop()
+assert(#game.chat.sent == 0 and dropped.kind == "LOW_MANA"
+    and dropped.reason == "strategy C sees failed casts only: the low mana line has no answer",
+    'under strategy C, a low mana line must be dropped with the reason of gate 9, not "' .. tostring(dropped.reason) .. '"')
+HealerOOM.Announcer.Request("OUT_OF_MANA", OOM)
+game:Advance(0.5)
+assert(#game.chat.sent == 1 and game.chat.sent[1].text == OOM and game.chat.sent[1].at == 1.0,
+    'under strategy C, the out-of-mana line has an answer and goes out, at 1.0')
+print('ok - a mana line is dropped with a reason when the reader has no answer')
+
+-- The poll asks only for the predicates it needs. The simulation counts
+-- the reads of the mana, and under strategy A a read is a predicate. A
+-- poll with no active episode asks the two thresholds and nothing else.
+-- A poll with an active episode asks its re-arm point and the threshold
+-- of the other episode, and the threshold of the active episode never.
+-- With both episodes active, a poll asks the two re-arm points and no
+-- threshold. "Above zero" is asked only when a threshold is crossed.
+-- A line that waits for the gap costs two more on every poll: the check
+-- of the waiting line. So a poll with no active episode asks fewer
+-- predicates than one with.
+local function readsPerPoll(game, polls)
+    local before = game.mana.reads
+    game:Advance(0.5 * polls)
+    return (game.mana.reads - before) / polls
+end
+game = world()
+mana(game, 50)
+game:Advance(0.5)
+assert(readsPerPoll(game, 10) == 2, 'no episode: a poll must ask the two thresholds, two reads')
+game = world()
+mana(game, 20)
+game:Advance(0.5)
+assert(readsPerPoll(game, 10) == 2, 'the low mana episode active: a poll must ask its re-arm point and the out-of-mana threshold, two reads')
+game = world()
+mana(game, 3)
+game:Advance(0.5)
+assert(readsPerPoll(game, 10) == 2, 'both episodes active: a poll must ask the two re-arm points, two reads')
+game = world()
+mana(game, 20)
+game:Advance(0.5)
+mana(game, 40)
+game:Advance(0.5)
+mana(game, 20)
+game:Advance(1.5)
+local waiting = readsPerPoll(game, 10)
+assert(waiting == 4, 'an episode that waits for the gap: a poll must ask four, two for the monitor and two for the check of the line, not ' .. waiting)
+assert(2 < waiting, 'a poll with no active episode must ask fewer predicates than one with')
+-- The poll that crosses one threshold asks three for the monitor, and
+-- the line it raises is checked once before it goes out: five reads.
+game = world()
+mana(game, 20)
+local before = game.mana.reads
+game:Advance(0.5)
+assert(game.mana.reads - before == 5, 'the crossing poll must ask five reads, not ' .. (game.mana.reads - before))
+print('ok - a poll asks only for the predicates it needs')
+
 -- The sweep over every session of the suite: no line went to Say or to
 -- any chat type but the three channels, no addon message went out, and
 -- nothing was printed.
