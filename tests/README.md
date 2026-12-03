@@ -1,0 +1,260 @@
+# Offline tests
+
+The offline suites run the addon without the game. They load the addon the way the game loads it. They turn the knobs of a simulated world, fire game events, and move the clock. They type slash commands and read what the addon did. Run every command from the repository root.
+
+## Run the suites and luacheck
+
+You need Lua 5.1 and luacheck. If your machine has neither, Docker runs the same work. These are the commands of the CI workflow, with the two images the CI workflow uses:
+
+```sh
+docker run --rm -v "$PWD:/w" -w /w nickblah/lua:5.1 lua tests/runtime.lua
+```
+
+Every suite and luacheck in one command:
+
+```sh
+set -e; for suite in runtime simulation manifest; do docker run --rm -v "$PWD:/w" -w /w nickblah/lua:5.1 lua "tests/$suite.lua"; done
+docker run --rm -v "$PWD:/w" -w /w pipelinecomponents/luacheck luacheck HealerOOM
+```
+
+The local shell does not stop at the first failure, so the loop starts with `set -e`. GitHub Actions stops by itself.
+
+Luacheck reads `.luacheckrc` at the repository root. It checks the addon code in `HealerOOM/` with the Lua 5.1 standard and a list of allowed globals. A global that the list does not name fails the build. The tests are not checked by luacheck.
+
+Luacheck does **not** enforce the Lua 5.1 syntax. It accepts `//`, bitwise operators, and `goto` under `std = "lua51"`. Only the Lua 5.1 interpreter catches them. So two rules hold for every ticket. The shared loader must load every file of the manifest. And the manifest suite must fail when a listed file does not compile. Keep both true when you add a file.
+
+## The suites
+
+| Suite | What it covers |
+| --- | --- |
+| `runtime.lua` | The entry point: the addon table, the defaults after a fresh login, the fallback to the default for a wrong saved value, the setters, the account-wide table, and the quiet load. |
+| `simulation.lua` | The headless game simulation itself: secrets, the clock, frames, the event furnace, the chat recorder, the group, the instance, the absent APIs, slash commands, and add-on metadata. A failure here is a failure of the simulation, not of the addon. |
+| `manifest.lua` | The shipped folder: every directive of the specification, the one saved variable, no icon, no dependency, the file order, and no stray file. |
+
+Later tickets add their suites to the list in the CI workflow, to this table, and to the loop above.
+
+## How to write a suite
+
+A suite is a plain Lua script. It starts with a comment that says what the suite covers. Then it starts a session, drives it, and asserts on what the player would see. One scenario is one `assert` with a plain-English message, then one line of progress:
+
+```lua
+local game = dofile('tests/addon.lua')()
+game.player.role = "HEALER"
+game.group:SetParty(5)
+game:Login()
+game:Fire("PLAYER_DEAD")
+assert(game.chat.sent[1].text == "Healer has died.", 'the group must hear of the death')
+print('ok - the group hears of the death')
+```
+
+The rules of a good test come from the specification:
+
+- Assert on what the player sees: the lines the addon sends, the lines it prints, the saved table, what the options page shows. Do not reach into a module.
+- Take every expected value from the specification. Write it as a literal. Never compute it the way the code computes it.
+- One scenario, one idea. A new session is cheap: `dofile('tests/addon.lua')()` starts one, and every scenario can have its own.
+
+`print` is faked. A line that starts with `ok - ` goes to the terminal. Any other printed line goes into the printer of the session, because it is what the addon printed. To debug a suite, write to the terminal with `io.write` or `io.stderr:write`.
+
+## The one seam: the headless game simulation
+
+The project tests through one seam. `tests/addon.lua` starts a simulated client session:
+
+```lua
+local game = dofile('tests/addon.lua')()
+```
+
+The session does what the client does at a login, in order:
+
+1. It installs the fakes of the game services. One file under `tests/fake/` fakes one service.
+2. It starts fresh. The addon table and the saved table of an earlier session are gone.
+3. It runs every file of the manifest, in manifest order. Each file gets the addon name as its first vararg and the same private table as its second.
+
+The returned `game` is the handle of the session. It holds the knobs of the world and the recorders of what the addon did.
+
+A scenario that needs a knob, a missing event, or a missing API **during the load** passes a setup function. It runs after the fakes and before the addon files:
+
+```lua
+local game = dofile('tests/addon.lua')(function(world) world:RemoveEvent("ADDON_LOADED") end)
+```
+
+### Log in and hand the saved table over
+
+The game hands the saved variables over when `ADDON_LOADED` fires. Before that, `HealerOOMDB` is nil.
+
+```lua
+local game = dofile('tests/addon.lua')()
+HealerOOMDB = { enabled = false }   -- a saved session; leave it out for a fresh install
+game:Login()                         -- fires ADDON_LOADED for HealerOOM, then PLAYER_LOGIN
+```
+
+`game:Login(saved)` also takes the table as an argument: `game:Login({ enabled = false })` sets `HealerOOMDB` and then fires the two events. Read `HealerOOMDB` after the login to see what the addon made of it. The addon fills the table in place, so the table you passed is the table you read.
+
+### Fire events
+
+```lua
+game:Fire("ADDON_LOADED", "HealerOOM", false)
+game:Fire("UNIT_SPELLCAST_START", "player", "cast-1", 2006)
+```
+
+`game:Fire(event, ...)` delivers the event to every frame that registered for it, in creation order, with the frame, the event, and the payload. A unit event reaches a frame that used `RegisterUnitEvent` only for the units it named. An error in a handler reaches the suite.
+
+| Call | Answer |
+| --- | --- |
+| `game:Listens(event)` | True when any frame registered for the event. |
+| `game:UnitListens(event, unit)` | True when any frame would receive the event for that unit. |
+| `game:RemoveEvent(event)` | The client raises when addon code registers the event, as on a build that lacks it. |
+| `game:RestoreEvent(event)` | The event registers again. |
+
+Use `RemoveEvent` to prove that the addon registers through a protected call. Pass it in the setup function, so that the addon loads without the event.
+
+### Move the clock
+
+```lua
+game:Advance(3.5)
+```
+
+The session starts at `GetTime() == 0`. `game:Advance(seconds)` runs every timer and ticker that falls due, in order, and sets the clock to each due moment before the callback runs. `C_Timer.NewTicker(interval, callback, iterations)`, `C_Timer.NewTimer(duration, callback)`, and `C_Timer.After(duration, callback)` exist. The callback of a ticker and of a timer receives its handle, with `Cancel()`, `IsCancelled()`, and `Invoke()`. The clock also drives `time()`.
+
+### Read what the addon sent and printed
+
+```lua
+game.chat.sent[1]      -- { text = "Healer has died.", type = "PARTY", target = nil, at = 0.5, n = 1 }
+game:SentTexts()       -- the texts, in order
+game.printed[1]        -- { text = "Healer OOM: status", via = "chat frame", at = 0.5 }
+game:Printed()         -- the printed texts, in order
+```
+
+`game.chat.sent` keeps every call of `C_ChatInfo.SendChatMessage`: the text, the chat type, the target for a custom channel, the order, and the time. `game.printed` keeps every line of `print` and of `DEFAULT_CHAT_FRAME:AddMessage`, with the path it took and the time. `game.chat.addonSent` keeps any addon message, which the addon must never send.
+
+### The secrets
+
+On the Forever client, the mana of the player comes back as a secret value, even out of combat. Addon code may store a secret, pass it on, and put it into text. It may not do arithmetic on it, compare it with a value of its own type, look inside it, call it, or loop over it.
+
+```lua
+local name = game.secret:Wrap("Tank")   -- a secret that holds "Tank"
+game.secret:Plain(name)                 -- "Tank"; the suite alone may read it
+game.secret:Is(name)                    -- true; issecretvalue(name) is true as well
+```
+
+A secret raises on arithmetic and on every order comparison: `<`, `>`, `<=`, and `>=`. It raises on `==` with another secret, on a field access, on a call, and on `tonumber`. It raises on `pairs`, `ipairs`, and `next`, and on a numeric `for` up to it.
+
+`type()` answers the real type of a secret. `tostring`, `..`, and `string.format` give a secret text. A truth test is allowed, as the client allows it for a secret that is not a boolean.
+
+Three things stay silent in plain Lua 5.1, and the client raises on all three. `secret == plainValue` answers false. `#secret` answers 0. And a secret works as a table key. The fakes cannot close that gap. Write addon code that never does the three. Say so in the suite when a scenario depends on it.
+
+### The knobs
+
+Each knob is a field of `game`. Set it, then fire the event or advance the clock that makes the addon look.
+
+**Mana** (`game.mana`, in `tests/fake/unit.lua`)
+
+| Knob | Default | Meaning |
+| --- | --- | --- |
+| `current` | 50000 | `UnitPower("player", 0)` |
+| `max` | 100000 | `UnitPowerMax("player", 0)` |
+| `secret` | `true` | The mana comes out as a secret. `false` gives a plain number, as on a realm that shows it: strategy A. |
+| `maxSecret` | `false` | The maximum comes out as a secret. On Forever the maximum of the player is normally plain. |
+| `hasMana` | `true` | `UnitHasPowerType("player", 0)` |
+
+`UnitPowerPercent("player", 0)` answers the mana in percent, secret when the mana is secret. A curve as the fourth argument needs the curve fake of the curve-probe ticket.
+
+**The player, the target, and other units** (`game.player`, `game.target`, `game.units.<token>`, in `tests/fake/unit.lua`)
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `role` | `"NONE"` | `UnitGroupRolesAssigned`: `"HEALER"`, `"TANK"`, `"DAMAGER"`, or `"NONE"`. |
+| `dead`, `ghost` | `false` | `UnitIsDead`, `UnitIsGhost`, `UnitIsDeadOrGhost`: the life state. |
+| `inCombat` | `false` | `InCombatLockdown()` and `UnitAffectingCombat`: the combat state. |
+| `name` | `"Healer"` | `UnitName`. Store `game.secret:Wrap("Tank")` to hide a name. |
+| `exists`, `isPlayer` | `true` | `UnitExists`, `UnitIsPlayer`. `game.target.exists` is `false` until a scenario gives a target. |
+
+Make another unit with `game.units.party1 = { exists = true, name = "Tank" }`.
+
+**The group** (`game.group`, in `tests/fake/group.lua`)
+
+| Call or field | Meaning |
+| --- | --- |
+| `game.group:SetSolo()` | No home group. |
+| `game.group:SetParty(n)` | A home party of `n` players. |
+| `game.group:SetRaid(n)` | A home raid of `n` players. |
+| `game.group:SetInstance(kind, n)` | An instance group, as a dungeon finder or a battleground makes it: `"party"` or `"raid"`. |
+| `game.group:LeaveInstance()` | The instance group ends. |
+| `game.group.pets` | The pets around. They never count: `GetNumGroupMembers()` has no pet argument on Forever and counts players. |
+
+`IsInGroup()` and `IsInRaid()` without an argument answer for the instance group when there is one, and for the home group otherwise. With `LE_PARTY_CATEGORY_HOME` or `LE_PARTY_CATEGORY_INSTANCE` they answer for that group. An arena group is a raid to `IsInRaid()`.
+
+**The instance** (`game.instance`, `game.pvp`, in `tests/fake/instance.lua`)
+
+| Call or field | Meaning |
+| --- | --- |
+| `game.instance:Enter(type, name)` | The player enters an instance of a type: `"party"`, `"raid"`, `"pvp"`, `"arena"`, or `"scenario"`. |
+| `game.instance:Leave()` | The player is in the open world: type `"none"`. |
+| `game.pvp.battleground` | `C_PvP.IsBattleground()`. Default `false`. |
+| `game.pvp.arena` | `C_PvP.IsArena()`. Default `false`. |
+
+`IsInInstance()` answers whether, and the type. `GetInstanceInfo()` answers the fields of `game.instance`, with the name and the type first.
+
+**Chat** (`game.chat`, in `tests/fake/chat.lua`)
+
+| Knob | Default | Meaning |
+| --- | --- | --- |
+| `lockdown` | `false` | `C_ChatInfo.InChatMessagingLockdown()`. |
+| `restriction` | `0` | `C_RestrictedActions.GetAddOnRestrictionState(Enum.AddOnRestrictionType.Chat)`: `0` Inactive, `1` Activating, `2` Active. |
+| `refuse` | `false` | How the game refuses a send: `"blocked"` fires `ADDON_ACTION_BLOCKED` for this addon during the call, `"forbidden"` fires `ADDON_ACTION_FORBIDDEN`, `"error"` raises. A refused send leaves no line in the recorder. |
+| `joined` | `{}` | The custom channels the player is in. `game.chat:Join("healercd")` and `game.chat:Leave("healercd")` change it. |
+
+The lockdown and the restriction state are answers, not enforcement. The addon must drop its line itself, and the recorder shows whether it did. `GetChannelName(name)` answers the id of a channel, and `0` when the player is not in it.
+
+`Enum.AddOnRestrictionType.Chat` is `5`, and `Enum.AddOnRestrictionState` is `Inactive = 0`, `Activating = 1`, `Active = 2`. During `ADDON_RESTRICTION_STATE_CHANGED`, `C_RestrictedActions.IsAddOnRestrictionActive()` answers `false`, as the client documents: use the payload of the event.
+
+**An API that a build may lack**
+
+```lua
+game:RemoveApi("C_PvP")
+game:RemoveApi("C_ChatInfo.InChatMessagingLockdown")
+game:RestoreApi("C_PvP")
+```
+
+### Frames and the layout engine
+
+`CreateFrame` makes a frame of the asked type. A named frame becomes a global, as in the client. A new frame starts shown. The frame class is `game.Frame`; add a method there when addon code needs one.
+
+```lua
+local tip = CreateFrame("GameTooltip", "HealerOOMProbe", UIParent, "SecureFrameTemplate")
+tip:IsProtected()                 -- true: the frame is on the secure template
+local text = tip:CreateFontString(nil, "OVERLAY", "GameTooltipText")
+text:SetText(game.secret:Wrap(50)) -- the text takes a secret
+text:GetText()                     -- raises from then on: the client refuses the read
+tip:SetPadding(1, 2, 3, 4)         -- right, bottom, left, top
+tip:GetPadding()                   -- 1, 2, 3, 4
+tip:Show()                         -- a hidden frame has no layout
+tip:GetWidth()                     -- the width the layout engine computes
+```
+
+The layout engine computes the width of a frame from the text of its font strings and its padding. `game.layout.Width(frame)` is the function, and a suite may replace it. `game.layout.charWidth` is the width of a character. `game.layout.secret = true` makes every computed width a secret, which is how the client closes the curve probe. A frame with `SetWidth` answers that width. A hidden frame without a width of its own answers `0`.
+
+A frame that took a secret has `HasSecretValues() == true`, and `SetToDefaults()` clears it.
+
+### Type slash commands
+
+```lua
+game:Slash("/oom status")
+```
+
+`SlashCmdList` exists in every session. `game:Slash(text)` matches the typed word against every `SLASH_<KEY><n>` global, without case, and runs the handler of the key with the rest of the line, as the client does. An unknown command raises.
+
+### Add-on metadata
+
+`GetAddOnMetadata("HealerOOM", "Version")` answers from the manifest.
+
+## Add a fake, a suite, or a file
+
+- **A fake.** Put it in its own file under `tests/fake/`, grouped by game service, and list the file in `tests/fake/order.lua`. The loader never changes. A service may use what the services before it installed. Never copy a fake into a suite.
+- **A suite.** Add `tests/<name>.lua`, add its name to the loop in `.github/workflows/ci.yml`, to the loop at the top of this file, and to the table of suites.
+- **An addon file.** Add it to the manifest and to `FILES` in `tests/manifest.lua`, at its place in the order. The loader finds it by itself.
+
+## What the tests cannot show
+
+These tests run without the game. They do not show that the Forever client accepts the curve probe. They do not show that a line reaches Party or Raid chat inside an instance. And they do not show how the page looks.
+
+Where the API notes say "likely" or "unknown", the fake follows the most likely signature. The addon must still reach that API through a type check and a protected call. The validation record holds the in-game checks.
