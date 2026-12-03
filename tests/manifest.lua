@@ -28,6 +28,7 @@ local FILES = {
     "ManaMonitor.lua",
     "DeathMonitor.lua",
     "Announcer.lua",
+    "Options.lua",
 }
 
 local function readAll(path)

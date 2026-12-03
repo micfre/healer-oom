@@ -40,3 +40,9 @@ DeathMonitor.lua
 # The Announcer is the only module that sends chat. It asks Context
 # before every send, and every monitor raises its line through it.
 Announcer.lua
+
+# The Options page shows the saved table and writes every change through
+# the setters of Core. It reads what Context, the ManaReader, and the
+# Announcer answer for its status block, long after every file loaded,
+# so its place is free; the specification lists it after the Announcer.
+Options.lua

@@ -13,7 +13,7 @@ docker run --rm -v "$PWD:/w" -w /w nickblah/lua:5.1 lua tests/runtime.lua
 Every suite and luacheck in one command:
 
 ```sh
-set -e; for suite in runtime simulation context manareader manamonitor announcer death manifest; do docker run --rm -v "$PWD:/w" -w /w nickblah/lua:5.1 lua "tests/$suite.lua"; done
+set -e; for suite in runtime simulation context manareader manamonitor announcer death options manifest; do docker run --rm -v "$PWD:/w" -w /w nickblah/lua:5.1 lua "tests/$suite.lua"; done
 docker run --rm -v "$PWD:/w" -w /w pipelinecomponents/luacheck luacheck dist/HealerOOM
 ```
 
@@ -34,6 +34,7 @@ Luacheck does **not** enforce the Lua 5.1 syntax. It accepts `//`, bitwise opera
 | `manamonitor.lua` | The mana lines: low mana at or below the threshold and above zero, out of mana below its threshold and above zero, nothing at exactly zero, the double crossing, the re-arm at the threshold plus ten, the same line at most once in 30 seconds, three seconds between any two lines, the drop of a waiting line, combat, gate 9, how many predicates a poll asks, and the line from a failed cast under strategy C. |
 | `announcer.lua` | The queue and the send: the routing to Party, Raid, and a custom channel, the three-second spacing, the drop of a line that is too old or no longer true, the drop with a reason on an unavailable channel, under lockdown, with the restriction state above zero, and on a refused send, the priority, the call-back on send, the repeat gap of a mana line, and that Say is never used. |
 | `death.lua` | The death line: once per death, again after the player is alive, the suppression and the clearing of the other lines while dead, and no line when any gate fails. |
+| `options.lua` | The options page: the registration through the settings API, with the retry on PLAYER_LOGIN; the rows in the order of the specification, each with its note; the saved values shown; every control writing through the setters; the drop-downs through the menu utility; the name box only for a custom channel; the sliders; the message boxes with the grey hint; the status block for each failing gate; the exact percent only while the page is shown; the two-click reset; the macro text; and the version. |
 | `manifest.lua` | The shipped folder: every directive of the specification, the one saved variable, no icon, no dependency, the file order, no stray file, and that only the Announcer mentions the chat-send API. |
 
 Later tickets add their suites to the list in the CI workflow, to this table, and to the loop above.

@@ -50,7 +50,7 @@ The command `/oom` and the options page under Options, AddOns, Healer OOM are no
 The offline suites and luacheck run in Docker, from the repository root:
 
 ```sh
-set -e; for suite in runtime simulation context manareader manamonitor announcer death manifest; do docker run --rm -v "$PWD:/w" -w /w nickblah/lua:5.1 lua "tests/$suite.lua"; done
+set -e; for suite in runtime simulation context manareader manamonitor announcer death options manifest; do docker run --rm -v "$PWD:/w" -w /w nickblah/lua:5.1 lua "tests/$suite.lua"; done
 docker run --rm -v "$PWD:/w" -w /w pipelinecomponents/luacheck luacheck dist/HealerOOM
 ```
 

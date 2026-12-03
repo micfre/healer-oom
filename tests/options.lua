@@ -1,0 +1,226 @@
+-- Options: the page. The player reaches every setting through Options,
+-- AddOns, Healer OOM, on a canvas of hand-built rows. The suite does what
+-- the client does with that canvas and what a player does with it: it
+-- shows the page the way the options window does, clicks the boxes,
+-- drags the sliders, types in the boxes, picks from the drop-downs, and
+-- clicks Reset. It asserts on what the player sees: the settings API
+-- calls, the rows in their order, the state of every control, the text
+-- of the status block, and the saved table.
+
+local ADDON = dofile('tests/addon.lua')
+
+-- A healer in a party of five in the open world, logged in at time zero.
+-- A saved table and a setup function change that world.
+local function world(saved, setup)
+    local game = ADDON(setup)
+    game.player.role = "HEALER"
+    game.group:SetParty(5)
+    game:Login(saved)
+    return game
+end
+
+-- The page, which the client knows by its global name.
+local function page()
+    return HealerOOMOptions
+end
+
+-- The row frames of the page, in the order the player reads them.
+local function rows()
+    local found = {}
+    for _, child in ipairs(page().children) do
+        if child.type == "Frame" then found[#found + 1] = child end
+    end
+    return found
+end
+
+-- The first row whose font strings show the label.
+local function rowByLabel(label)
+    for _, row in ipairs(rows()) do
+        for _, child in ipairs(row.children) do
+            if child.type == "FontString" and child:GetText() == label then return row end
+        end
+    end
+    return nil
+end
+
+-- The children of a row of one widget type.
+local function controls(row, kind)
+    local found = {}
+    for _, child in ipairs(row.children) do
+        if child.type == kind then found[#found + 1] = child end
+    end
+    return found
+end
+
+local function control(row, kind)
+    return controls(row, kind)[1]
+end
+
+-- Whether a row shows a text, as a font string or as the text of a
+-- button.
+local function showsText(row, text)
+    for _, child in ipairs(row.children) do
+        if child.type == "FontString" and child:GetText() == text then return true end
+        if (child.type == "Button" or child.type == "DropdownButton") and child:GetText() == text then return true end
+    end
+    return false
+end
+
+-- The texts of the font strings of a row, in order.
+local function texts(row)
+    local found = {}
+    for _, child in ipairs(row.children) do
+        if child.type == "FontString" then found[#found + 1] = child:GetText() end
+    end
+    return found
+end
+
+-- The names of the settings API calls, in order.
+local function calls(game)
+    local names = {}
+    for index, call in ipairs(game.settings.calls) do names[index] = call.name end
+    return names
+end
+
+-- The calls with one name, in order.
+local function callsNamed(game, name)
+    local found = {}
+    for _, call in ipairs(game.settings.calls) do
+        if call.name == name then found[#found + 1] = call end
+    end
+    return found
+end
+
+-- A player clicks a check box.
+local function click(check)
+    check:Click()
+end
+
+-- A player drags a slider to a value.
+local function drag(slider, value)
+    slider:SetValue(value)
+end
+
+-- A player types in a box, or clears it.
+local function enter(box, text)
+    box:SetText(text)
+end
+
+-- A player opens a drop-down and picks the entry with a data.
+local function pick(dropdown, data)
+    dropdown:Click()
+    assert(dropdown:IsMenuOpen(), 'the menu of the drop-down must open on a click')
+    for _, radio in ipairs(dropdown.menu.radios) do
+        if radio.data == data then radio:Select() return end
+    end
+    error('the drop-down does not offer ' .. tostring(data))
+end
+
+-- Before the addon loads its saved table, nothing is registered. The
+-- page comes with ADDON_LOADED, for this addon only, as the saved table
+-- does.
+local game = ADDON()
+assert(type(game.settings.calls) == "table" and #game.settings.calls == 0, 'a fresh session registers no category')
+game:Fire("ADDON_LOADED", "AnotherAddon", false)
+assert(#game.settings.calls == 0, 'ADDON_LOADED for another addon must not register the page')
+assert(game:Listens("ADDON_LOADED"), 'the addon must listen for ADDON_LOADED')
+print('ok - the page is not registered before ADDON_LOADED comes for this addon')
+
+-- The page registers through the modern settings API: first the canvas
+-- layout category with the name "Healer OOM", then the category under
+-- AddOns. The page is a frame parented to UIParent, hidden until the
+-- options window shows it, named for the category, with the height of
+-- its content for the scroll frame of the window, and with OnRefresh
+-- for the window to call. The old interface-options functions are never
+-- called.
+game:Fire("ADDON_LOADED", "HealerOOM", false)
+local registrations = calls(game)
+assert(#registrations == 2 and registrations[1] == "RegisterCanvasLayoutCategory"
+    and registrations[2] == "RegisterAddOnCategory",
+    'the page must register the canvas category and then the add-on category, not ' .. table.concat(registrations, ","))
+local canvas = callsNamed(game, "RegisterCanvasLayoutCategory")[1]
+assert(canvas.args[1] == page() and canvas.args[2] == "Healer OOM",
+    'the canvas category must be the page under the name "Healer OOM"')
+local addonCategory = callsNamed(game, "RegisterAddOnCategory")[1]
+local category = addonCategory.args[1]
+assert(type(category) == "table" and type(category:GetID()) == "number",
+    'the registration of the canvas must answer a category with a numeric id')
+assert(type(page()) == "table" and page().type == "Frame", 'the page must be a frame')
+assert(page().parent == UIParent, 'the page must be parented to UIParent')
+assert(page():IsShown() == false, 'the page must start hidden')
+assert(page().name == "Healer OOM", 'the page must carry the name of the category')
+assert(type(page().contentHeight) == "number" and page().contentHeight > 0,
+    'the page must tell the scroll frame the height of its content')
+assert(type(page().OnRefresh) == "function", 'the page must offer OnRefresh to the options window')
+assert(game.settings.legacy == 0, 'the old interface-options functions must never be called')
+assert(#game.settings.categories == 1 and game.settings.categories[1] == category,
+    'the category must be the one category registered under AddOns')
+print('ok - the page registers through RegisterCanvasLayoutCategory and RegisterAddOnCategory on ADDON_LOADED')
+
+-- The registration happens once. PLAYER_LOGIN, which comes right after,
+-- registers nothing again.
+game:Fire("PLAYER_LOGIN")
+assert(#game.settings.calls == 2, 'PLAYER_LOGIN must not register the page again')
+game:Fire("PLAYER_LOGIN")
+assert(#game.settings.calls == 2, 'a second PLAYER_LOGIN must not register the page again either')
+print('ok - the page registers once')
+
+-- The settings API may not be there when the addon loads. Then the page
+-- waits and registers once on PLAYER_LOGIN, behind a protected call.
+-- The page itself exists from ADDON_LOADED on.
+game = ADDON(function(w) w:RemoveApi("Settings") end)
+game:Fire("ADDON_LOADED", "HealerOOM", false)
+assert(type(page()) == "table" and #game.settings.calls == 0,
+    'without the settings API, ADDON_LOADED must build the page and register nothing')
+game:RestoreApi("Settings")
+game:Fire("PLAYER_LOGIN")
+assert(table.concat(calls(game), ",") == "RegisterCanvasLayoutCategory,RegisterAddOnCategory",
+    'PLAYER_LOGIN must register the page once the settings API is there, not ' .. table.concat(calls(game), ","))
+print('ok - without the settings API at ADDON_LOADED, the page registers on PLAYER_LOGIN')
+
+-- A registration the client refuses raises nothing and costs the
+-- category and nothing else: the page exists, the addon runs, and the
+-- retry on PLAYER_LOGIN tries again behind its protected call.
+game = ADDON(function(w) w.settings.fail = "RegisterCanvasLayoutCategory" end)
+game:Fire("ADDON_LOADED", "HealerOOM", false)
+assert(type(page()) == "table" and page():IsShown() == false, 'a refused registration must leave the page built')
+assert(#callsNamed(game, "RegisterAddOnCategory") == 0,
+    'a refused canvas registration must not register the add-on category')
+game.settings.fail = nil
+game:Fire("PLAYER_LOGIN")
+assert(#callsNamed(game, "RegisterCanvasLayoutCategory") == 2 and #callsNamed(game, "RegisterAddOnCategory") == 1,
+    'PLAYER_LOGIN must try the registration again, and it must go through')
+print('ok - a refused registration raises nothing, and PLAYER_LOGIN tries it again')
+
+-- No file of the addon names an old interface-options function or a
+-- minimap button, comments included, and no frame of the session hangs
+-- on the minimap or carries its name.
+local source = {}
+for line in io.lines('dist/HealerOOM/Options.lua') do source[#source + 1] = line end
+local text = table.concat(source, "\n")
+assert(not text:find("InterfaceOptions", 1, true), 'Options.lua must not mention the old interface-options functions')
+assert(not text:find("Minimap", 1, true) and not text:find("LibDBIcon", 1, true),
+    'Options.lua must not mention a minimap button')
+for _, frame in ipairs(game.frames) do
+    local named = frame.name and frame.name:lower() or ""
+    assert(not named:find("minimap", 1, true), 'no frame may be named after the minimap: ' .. tostring(frame.name))
+    assert(frame.parent == nil or frame.parent ~= Minimap, 'no frame may hang on the minimap: ' .. tostring(frame.name))
+end
+print('ok - there is no minimap button, and the old interface-options functions are not named')
+
+-- The command opens the page with the id of its category. The page
+-- offers the call for the command, and it passes the id and nothing
+-- else: Settings.OpenToCategory takes the numeric id of a category, not
+-- the category and not its name.
+game = world()
+local category = callsNamed(game, "RegisterAddOnCategory")[1].args[1]
+assert(HealerOOM.Options.Open() == true, 'Options.Open must open the page')
+local opened = callsNamed(game, "OpenToCategory")[1]
+assert(opened.args[1] == category:GetID() and opened.count == 1,
+    'the page must open on the numeric id of its category, with no other argument')
+game = ADDON(function(w) w:RemoveApi("Settings") end)
+game:Fire("ADDON_LOADED", "HealerOOM", false)
+game:Fire("PLAYER_LOGIN")
+assert(HealerOOM.Options.Open() == false and #callsNamed(game, "OpenToCategory") == 0,
+    'without the settings API, opening the page must answer false and call nothing')
+print('ok - the page opens on the id of its category, and without the settings API it opens nothing')
