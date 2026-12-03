@@ -24,4 +24,6 @@ globals = {
     "GetNumGroupMembers",
     "IsInInstance",
     "C_PvP",
+    "GetChannelName",
+    "C_ChatInfo",
 }

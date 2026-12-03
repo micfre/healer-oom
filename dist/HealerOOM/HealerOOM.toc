@@ -16,3 +16,7 @@ Core.lua
 # needs the constants of Core and nothing else, and the Announcer asks it,
 # so it loads before every module that raises a line.
 Context.lua
+
+# The Announcer is the only module that sends chat. It asks Context
+# before every send, and every monitor raises its line through it.
+Announcer.lua

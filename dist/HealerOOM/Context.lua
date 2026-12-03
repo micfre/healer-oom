@@ -183,6 +183,33 @@ local GATES = {
     { name = "only in instance", check = gateOnlyInInstance },
 }
 
+-- The channel of the settings, and whether it can be used now. Party
+-- needs a group, and reaches the subgroup in a raid. Raid needs a raid.
+-- Custom needs membership in the named channel. The answer carries the
+-- reason when the channel cannot be used.
+function Context.ChannelAvailable()
+    local channel = ns.GetSetting("channel")
+    if channel == "RAID" then
+        if ask(IsInRaid) ~= true then
+            return false, "the Raid channel is not available: you are not in a raid"
+        end
+    elseif channel == "CUSTOM" then
+        local name = ns.GetSetting("customChannel")
+        if name == "" then
+            return false, "the custom channel is not available: it has no name"
+        end
+        local id = ask(GetChannelName, name)
+        if type(id) ~= "number" or id <= 0 then
+            return false, "the custom channel is not available: you are not in the channel " .. name
+        end
+    else
+        if ask(IsInGroup) ~= true then
+            return false, "the Party channel is not available: you are not in a group"
+        end
+    end
+    return true
+end
+
 -- The answer of Context for one announcement kind: a key of
 -- ns.ANNOUNCEMENTS. The answer is a table for the Announcer, the status
 -- block, and the status command:
