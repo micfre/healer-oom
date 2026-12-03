@@ -66,7 +66,7 @@ local function newSession()
     for _, file in ipairs(files) do
         local chunk, err = loadfile(ADDON_DIR .. "/" .. file)
         assert(chunk, "the addon file " .. file .. " must compile on Lua 5.1: " .. tostring(err))
-        chunk(addonName, namespace)
+        chunk(world.addonName, namespace)
     end
     return world
 end
