@@ -13,7 +13,7 @@ docker run --rm -v "$PWD:/w" -w /w nickblah/lua:5.1 lua tests/runtime.lua
 Every suite and luacheck in one command:
 
 ```sh
-set -e; for suite in runtime simulation context manareader manamonitor announcer death manifest; do docker run --rm -v "$PWD:/w" -w /w nickblah/lua:5.1 lua "tests/$suite.lua"; done
+set -e; for suite in runtime simulation context manareader manamonitor announcer death resurrecting manifest; do docker run --rm -v "$PWD:/w" -w /w nickblah/lua:5.1 lua "tests/$suite.lua"; done
 docker run --rm -v "$PWD:/w" -w /w pipelinecomponents/luacheck luacheck dist/HealerOOM
 ```
 
@@ -28,12 +28,13 @@ Luacheck does **not** enforce the Lua 5.1 syntax. It accepts `//`, bitwise opera
 | Suite | What it covers |
 | --- | --- |
 | `runtime.lua` | The entry point: the addon table, the defaults after a fresh login, the fallback to the default for a wrong saved value, the setters, the account-wide table, the quiet load, and the poll timer. |
-| `simulation.lua` | The headless game simulation itself: secrets, the clock, frames, the layout engine, the curves, the event furnace, the chat recorder, the group, the instance, the game messages, the absent APIs, slash commands, add-on metadata, and the counts of the reads of the mana. A failure here is a failure of the simulation, not of the addon. |
+| `simulation.lua` | The headless game simulation itself: secrets, the clock, frames, the layout engine, the curves, the event furnace, the chat recorder, the group, the instance, the game messages, the cast in progress, the absent APIs, slash commands, add-on metadata, and the counts of the reads of the mana. A failure here is a failure of the simulation, not of the addon. |
 | `context.lua` | The gates: every gate in the order of the specification, the first failing gate, the three group types as exact matches, the role as the only healer test, the battleground and arena rules, the only-in-instance option, the channel, the lockdown, the alive gate, and gate 9 with and without an answer from the mana reader. |
 | `manareader.lua` | The mana reader: strategy A when the numbers pass the guard, every predicate at its boundary, strategy B through the curve probe when the layout channel verifies, strategy C by name, by text, and by number, only in combat, once in 60 seconds, the re-test after combat, the state line and the answer for gate 9, the exact percent while the page-shown switch is on, and that no path touches a secret number. |
 | `manamonitor.lua` | The mana lines: low mana at or below the threshold and above zero, out of mana below its threshold and above zero, nothing at exactly zero, the double crossing, the re-arm at the threshold plus ten, the same line at most once in 30 seconds, three seconds between any two lines, the drop of a waiting line, combat, gate 9, how many predicates a poll asks, the line from a failed cast under strategy C, and the curve probe under strategy B. |
-| `announcer.lua` | The queue and the send: the routing to Party, Raid, and a custom channel, the three-second spacing, the drop of a line that is too old or no longer true, the drop with a reason on an unavailable channel, under lockdown, with the restriction state above zero, and on a refused send, the priority, the call-back on send, the repeat gap of a mana line, and that Say is never used. |
+| `announcer.lua` | The queue and the send: the routing to Party, Raid, and a custom channel, the three-second spacing, the drop of a line that is too old or no longer true, with the reason its check names, the drop with a reason on an unavailable channel, under lockdown, with the restriction state above zero, and on a refused send, the priority by pairs and with all four lines waiting, the call-back on send, the repeat gap of a mana line, and that Say is never used. |
 | `death.lua` | The death line: once per death, again after the player is alive, the suppression and the clearing of the other lines while dead, and no line when any gate fails. |
+| `resurrecting.lua` | The resurrecting line: the record at cast sent and the line at cast start within two seconds, the spell ID list and the name fallback, the target change after the cast sent, the hidden recipient with the dead player who is the target or "a group member", the self-resurrect that is not on the list, the end of a cast that sends no correction, the waiting line dropped when its cast ends inside the wait, a line for every cast start, `%t` at every occurrence and in no other message, and the cast events of another unit. |
 | `manifest.lua` | The shipped folder: every directive of the specification, the one saved variable, no icon, no dependency, the file order, no stray file, and that only the Announcer mentions the chat-send API. |
 
 Later tickets add their suites to the list in the CI workflow, to this table, and to the loop above.
@@ -104,7 +105,7 @@ game:Fire("UNIT_SPELLCAST_START", "player", "cast-1", 2006)
 
 `game:Fire(event, ...)` delivers the event to every frame that registered for it, in creation order, with the frame, the event, and the payload. A unit event reaches a frame that used `RegisterUnitEvent` only for the units it named. An error in a handler reaches the suite.
 
-The addon is loaded in every session, and it listens for the events of the specification: `ADDON_LOADED`, `PLAYER_LOGIN`, `PLAYER_DEAD`, `PLAYER_ALIVE`, `PLAYER_UNGHOST`, `PLAYER_REGEN_ENABLED`, `UI_ERROR_MESSAGE`, `ROLE_CHANGED_INFORM`, `GROUP_ROSTER_UPDATE`, and more with later tickets. So `game:Listens` answers for the addon too, and a scenario about the furnace alone uses event names of its own, as `simulation.lua` does.
+The addon is loaded in every session, and it listens for the events of the specification: `ADDON_LOADED`, `PLAYER_LOGIN`, `PLAYER_DEAD`, `PLAYER_ALIVE`, `PLAYER_UNGHOST`, `PLAYER_REGEN_ENABLED`, `UI_ERROR_MESSAGE`, `ROLE_CHANGED_INFORM`, `GROUP_ROSTER_UPDATE`, and the seven cast events, from `UNIT_SPELLCAST_SENT` to `UNIT_SPELLCAST_SUCCEEDED`. So `game:Listens` answers for the addon too, and a scenario about the furnace alone uses event names of its own, as `simulation.lua` does.
 
 | Call | Answer |
 | --- | --- |
@@ -190,6 +191,8 @@ local game = dofile('tests/addon.lua')(function(world) world.layout.secret = tru
 
 Make another unit with `game.units.party1 = { exists = true, name = "Tank" }`.
 
+The resurrecting line looks at `game.target` when the client hides the recipient of a cast. The target is named only when it exists, is a player, and is dead or a ghost, and when `name` is plain. Otherwise the line says "a group member".
+
 **The group** (`game.group`, in `tests/fake/group.lua`)
 
 | Call or field | Meaning |
@@ -226,6 +229,18 @@ Make another unit with `game.units.party1 = { exists = true, name = "Tank" }`.
 The lockdown and the restriction state are answers, not enforcement. The addon must drop its line itself, and the recorder shows whether it did. `GetChannelName(name)` answers the id of a channel, and `0` when the player is not in it.
 
 `Enum.AddOnRestrictionType.Chat` is `5`, and `Enum.AddOnRestrictionState` is `Inactive = 0`, `Activating = 1`, `Active = 2`. During `ADDON_RESTRICTION_STATE_CHANGED`, `C_RestrictedActions.IsAddOnRestrictionActive()` answers `false`, as the client documents: use the payload of the event.
+
+**Casts** (`game.units.<token>.casting`, `game.spells`, in `tests/fake/cast.lua`)
+
+While a unit casts a spell, `UnitCastingInfo(token)` answers the cast in progress: the name of the spell first, and the cast ID and the spell ID among the rest. A unit casts when its record has a `casting` field, and the field is gone when the cast ends.
+
+| Knob | Meaning |
+| --- | --- |
+| `game.player.casting = { castID = "cast-1", spellID = 2006 }` | The unit casts. `UnitCastingInfo` answers `"Resurrection"` for this record, because the spellbook names the spell at that ID. `nil` answers nothing. |
+| `casting.name` | A name of the record's own. It wins over the spellbook, and it may be a secret: `game.secret:Wrap("Revive")`. |
+| `game.spells[777] = "Revive"` | The spellbook of the simulation, by spell ID. The five resurrection spells sit at the IDs of the client: 2006, 7328, 2008, 20484, and 50769. A spell the book does not know answers no name. |
+
+The fake does not follow the cast events. A suite fires them as the client does, with the unit first, and keeps the `casting` field coherent with them. `UNIT_SPELLCAST_SENT` carries the recipient, then the cast ID and the spell ID. `UNIT_SPELLCAST_START`, `UNIT_SPELLCAST_STOP`, `UNIT_SPELLCAST_INTERRUPTED`, `UNIT_SPELLCAST_FAILED`, `UNIT_SPELLCAST_FAILED_QUIET`, and `UNIT_SPELLCAST_SUCCEEDED` carry the cast ID and the spell ID. The client can hide the recipient, so a suite hides it with `game.secret:Wrap("Tank")`.
 
 **The game messages** (`game.messages`, in `tests/fake/messages.lua`)
 
@@ -303,7 +318,7 @@ The player sees a line in the chat, a printed line, or the page. A few answers o
 | --- | --- |
 | `HealerOOM.Context.Evaluate(kind)` | The answer of Context for one announcement kind, a key of `HealerOOM.ANNOUNCEMENTS`: `allowed`, `firstFailing`, `reason`, the list `gates` of `{ n, name, ok, reason }` in the order of the specification, and the facts `role`, `groupSize`, `instanceType`, and `channel`. A gate's `ok` is `true` or `false`, and it carries its reason when it is `false`. |
 | `HealerOOM.Context.ChannelAvailable()` | Whether the channel of the settings can be used, and the reason when it cannot. |
-| `HealerOOM.Announcer.Request(kind, text, stillTrue, onSent)` | Raises a line the way a monitor does: the kind, the line, a function that answers whether the line is still true, and a function to call when the line went out. The last two are optional. It answers whether the request was taken. A suite calls it when it needs a waiting line of a kind whose monitor does not raise one. |
+| `HealerOOM.Announcer.Request(kind, text, stillTrue, onSent)` | Raises a line the way a monitor does: the kind, the line, a function that answers whether the line is still true, and a function to call when the line went out. The last two are optional. The check answers `true` while the line is true. It answers `false` when the line is no longer true, and it may name the reason as its second value. The Announcer keeps that reason for the dropped line, and without one the reason is "it is no longer true". It answers whether the request was taken. A suite calls it when it needs a waiting line of a kind whose monitor does not raise one. |
 | `HealerOOM.Announcer.Send(text, kind)` | Sends one line the way the manual announce will. The kind is optional, and a send that names it starts the 30-second repeat gap of that line. |
 | `HealerOOM.Announcer.LastDrop()` | The last dropped line: `{ kind, text, reason, at }`, or `nil` when nothing was dropped. The status block and the status command read it. |
 | `HealerOOM.ManaReader.Status()` | What the reader found when it last tested itself: `{ strategy, verified, state, detail }`. The strategy is `"A"`, `"B"`, `"C"`, or `nil` when none works. The state line is one short sentence for the status block and the probe command. The detail says why each strategy is out when none works, and is `nil` otherwise. |

@@ -639,6 +639,46 @@ game.player.inCombat = false
 assert(InCombatLockdown() == false, 'out of combat the lockdown is off')
 print('ok - the role, life, and combat knobs answer their API')
 
+-- Casts. While a unit casts, UnitCastingInfo answers the cast in
+-- progress: the name of the spell first, and the cast ID and the spell
+-- ID among the rest. A unit casts when its record has a casting field.
+-- The name comes from the spellbook of the simulation, game.spells, by
+-- spell ID. A casting record may carry a name of its own, and that name
+-- may be a secret. A unit that does not cast, or that does not exist,
+-- answers nothing.
+assert(UnitCastingInfo("player") == nil, 'a unit that does not cast must answer nothing')
+game.player.casting = { castID = "cast-1", spellID = 2006 }
+local spellName, displayName, _, startTimeMs, endTimeMs, isTradeskill, castID, _, castingSpellID
+    = UnitCastingInfo("player")
+assert(spellName == "Resurrection" and displayName == "Resurrection",
+    'the name of the cast must come from the spellbook, not ' .. tostring(spellName))
+assert(type(startTimeMs) == "number" and type(endTimeMs) == "number" and isTradeskill == false,
+    'the times must be numbers, and the cast is no tradeskill')
+assert(castID == "cast-1" and castingSpellID == 2006,
+    'the cast ID and the spell ID must come from the casting record')
+game.player.casting.name = "Revive"
+assert(UnitCastingInfo("player") == "Revive", 'a name of its own must win over the spellbook')
+local hiddenName = game.secret:Wrap("Resurrection")
+game.player.casting.name = hiddenName
+assert(rawequal(UnitCastingInfo("player"), hiddenName) and issecretvalue(UnitCastingInfo("player")),
+    'a secret name must come out as it is: the client can hide it')
+game.units.party1 = { exists = true, casting = { castID = "cast-2", spellID = 777 } }
+assert(UnitCastingInfo("party1") == nil,
+    'a spell ID the spellbook does not know, on a record without a name, answers nothing')
+game.units.party1 = nil
+assert(UnitCastingInfo("party1") == nil, 'a unit that does not exist answers nothing')
+game.player.casting = nil
+assert(UnitCastingInfo("player") == nil, 'the cast over, the unit answers nothing again')
+game.spells[777] = "Revive"
+game.player.casting = { castID = "cast-3", spellID = 777 }
+assert(UnitCastingInfo("player") == "Revive", 'a suite may add a spell to the spellbook, as a patch does')
+game.player.casting = nil
+game:RemoveApi("UnitCastingInfo")
+assert(UnitCastingInfo == nil, 'RemoveApi must take UnitCastingInfo away')
+game:RestoreApi("UnitCastingInfo")
+assert(type(UnitCastingInfo) == "function", 'RestoreApi must bring UnitCastingInfo back')
+print('ok - UnitCastingInfo answers the cast in progress, and its name comes from the spellbook')
+
 -- Game messages. When a cast fails, the client shows a red message and
 -- fires UI_ERROR_MESSAGE with the type of the error and its text.
 -- GetGameMessageInfo answers the name of the global string behind a

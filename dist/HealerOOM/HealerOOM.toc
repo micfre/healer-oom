@@ -37,6 +37,13 @@ ManaMonitor.lua
 # specification lists it before the Announcer.
 DeathMonitor.lua
 
+# The ResMonitor raises the resurrecting request when a resurrection
+# cast on another player starts, with the recipient it kept from the
+# moment the cast was sent. It asks the Announcer when an event comes,
+# long after every file loaded, so their order is free; the
+# specification lists it before the Announcer.
+ResMonitor.lua
+
 # The Announcer is the only module that sends chat. It asks Context
 # before every send, and every monitor raises its line through it.
 Announcer.lua

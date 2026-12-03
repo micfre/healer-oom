@@ -39,4 +39,7 @@ globals = {
     "GetGameMessageInfo",
     "ERR_OUT_OF_MANA",
     "LE_GAME_ERR_OUT_OF_MANA",
+    "UnitCastingInfo",
+    "UnitIsPlayer",
+    "UnitName",
 }

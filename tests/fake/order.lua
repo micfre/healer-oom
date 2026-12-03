@@ -4,10 +4,11 @@
 -- Order: a service may use what the services before it installed. The
 -- clock comes first because recorders stamp their lines with its time,
 -- the secret service comes before the frames whose widths may be
--- secret, and the frames come before the events that register on them.
--- The layout engine comes after the frames whose width it computes, and
--- the curves come after the chat service, which owns the Enum table
--- that names their type.
+-- secret, the frames come before the events that register on them, and
+-- the casts come after the units whose records they read. The layout
+-- engine comes after the frames whose width it computes, and the curves
+-- come after the chat service, which owns the Enum table that names
+-- their type.
 return {
     "clock",
     "secret",
@@ -15,6 +16,7 @@ return {
     "layout",
     "events",
     "unit",
+    "cast",
     "group",
     "instance",
     "messages",

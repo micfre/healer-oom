@@ -9,7 +9,12 @@
 --   kind       the announcement, a key of ns.ANNOUNCEMENTS
 --   text       the line, as the group will read it
 --   stillTrue  a function that answers whether the line is still true;
---              nil means that it stays true
+--              nil means that it stays true. The check answers true
+--              while the line is true. It answers false when the line
+--              is no longer true, and it may name the reason as its
+--              second value: the Announcer keeps that reason for the
+--              status block, and without one the line is "no longer
+--              true"
 --   onSent     a function to call when the line went out; nil means
 --              that nobody waits for the news
 --
@@ -21,7 +26,8 @@
 -- The poll. Core hands the Announcer every tick, and on each tick the
 -- Announcer, in this order:
 --   1. drops the requests that waited longer than three seconds,
---   2. drops the requests that are no longer true,
+--   2. drops the requests that are no longer true, with the reason of
+--      their check,
 --   3. picks the waiting request with the highest priority: death, then
 --      out of mana, then resurrecting, then low mana,
 --   4. passes it through Context, and drops it with the reason of the
@@ -157,13 +163,25 @@ local function pick()
     return chosen
 end
 
+-- Whether a request is still true. A request without a check stays
+-- true. A check answers true while its line is true. When it does not,
+-- the check answers false, and it may name the reason as its second
+-- value; the second answer is nil without one.
+local function stillTrue(request)
+    if not request.stillTrue then return true end
+    local ok, reason = request.stillTrue()
+    if ok then return true end
+    return false, reason
+end
+
 -- One poll.
 local function tick(now)
     for _, request in pairs(waiting) do
         if now - request.at > WAIT_LIMIT then
             drop(request, "it waited longer than three seconds")
-        elseif request.stillTrue and not request.stillTrue() then
-            drop(request, "it is no longer true")
+        else
+            local ok, reason = stillTrue(request)
+            if not ok then drop(request, reason or "it is no longer true") end
         end
     end
     while true do
