@@ -53,6 +53,8 @@ local CHECK_ROW = 36
 local BOX_ROW = 62
 local SLIDER_ROW = 86
 local MACRO_ROW = 58
+local BUTTON_Y = -38
+local BUTTON_ROW = 66
 local STATUS_LINES = 9
 local STATUS_ROW = 18 + STATUS_LINES * 16 + 6
 local CHECK_X = 0
@@ -87,6 +89,21 @@ local THUMB = "Minimal_SliderBar_Button"
 -- of the player's own.
 local HINT_RED, HINT_GREEN, HINT_BLUE = 0.5, 0.5, 0.5
 local OWN_RED, OWN_GREEN, OWN_BLUE = 1, 1, 1
+
+-- The manual announce, as the player puts it in a macro.
+local MACRO_TEXT = "/oom now"
+
+-- The version of the addon: the manifest answers through
+-- GetAddOnMetadata, behind a type check and a protected call. A client
+-- that does not answer, or answers nothing usable, gets the constant of
+-- Core.
+local function version()
+    if type(GetAddOnMetadata) == "function" then
+        local ok, value = pcall(GetAddOnMetadata, ADDON_NAME, "Version")
+        if ok and type(value) == "string" and value ~= "" then return value end
+    end
+    return ns.VERSION
+end
 
 -- The page, the category its registration answered, and whether the
 -- category is under AddOns.
@@ -432,9 +449,15 @@ local function build()
     announcement("DEATH", "Death", "The line goes out once each time you die.")
     announcement("RESURRECT", "Resurrecting",
         "The line goes out when you start a resurrection on another player. %t becomes the player's name.")
-    row(MACRO_ROW, "Manual announce", "Put this text in a macro to send the out-of-mana line with a key press:")
+    local manual = row(MACRO_ROW, "Manual announce",
+        "Put this text in a macro to send the out-of-mana line with a key press:")
+    text(manual.frame, GameFontHighlight, TEXT_X, BOX_Y):SetText(MACRO_TEXT)
     row(STATUS_ROW, "Status", "What the addon does now, and which gate fails. It refreshes while the page is open.")
-    row(CHECK_ROW, "Defaults", "The button asks for a second click, then puts every setting back to its default.")
+    local defaults = row(BUTTON_ROW, "Defaults",
+        "The button asks for a second click, then puts every setting back to its default.")
+    local shown = text(defaults.frame, GameFontHighlight)
+    shown:SetText("Version " .. version())
+    shown:SetPoint("LEFT", defaults.frame, "TOPLEFT", TEXT_X + 132, BUTTON_Y - 11)
     layout()
     sync()
 end

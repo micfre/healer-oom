@@ -622,3 +622,31 @@ pick(control(channelRow, "DropdownButton"), "RAID")
 assert(nameBox:IsShown() == false, 'picking another channel must hide the name box again')
 assert(page().contentHeight == short, 'and the channel row must be short again')
 print('ok - the name box of a custom channel shows only for the Custom channel and writes through the setter')
+
+-- The manual announce row shows the text of the macro, so that the
+-- player can copy it. The last row shows the version, so that the
+-- player can report it. The version comes from the manifest through
+-- GetAddOnMetadata. Without an answer, the constant of Core stands in.
+game = world()
+assert(showsText(rowByLabel("Manual announce"), "/oom now"), 'the manual announce row must show the macro text /oom now')
+assert(showsText(rowByLabel("Defaults"), "Version 0.1.0"), 'the page must show the version of the manifest')
+game = ADDON(function()
+    GetAddOnMetadata = function(_, field) if field == "Version" then return "9.9.9" end end
+end)
+game:Login()
+assert(showsText(rowByLabel("Defaults"), "Version 9.9.9"),
+    'the page must show the version that GetAddOnMetadata answers')
+local NO_ANSWER = {
+    { "a build without GetAddOnMetadata", function(w) w:RemoveApi("GetAddOnMetadata") end },
+    { "a GetAddOnMetadata that raises", function() GetAddOnMetadata = function() error("not ready") end end },
+    { "a GetAddOnMetadata that answers nothing", function() GetAddOnMetadata = function() end end },
+    { "a GetAddOnMetadata that answers a number", function() GetAddOnMetadata = function() return 7 end end },
+    { "a GetAddOnMetadata that answers an empty string", function() GetAddOnMetadata = function() return "" end end },
+}
+for _, case in ipairs(NO_ANSWER) do
+    game = ADDON(case[2])
+    game:Login()
+    assert(showsText(rowByLabel("Defaults"), "Version 0.1.0"),
+        'with ' .. case[1] .. ', the page must show the version constant of Core')
+end
+print('ok - the page shows the macro text and the version, from the manifest or from Core')

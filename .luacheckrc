@@ -42,4 +42,6 @@ globals = {
     "UIParent",
     "GameFontNormal",
     "GameFontHighlight",
+    -- The version of the manifest, for the options page.
+    "GetAddOnMetadata",
 }
