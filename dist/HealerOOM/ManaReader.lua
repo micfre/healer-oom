@@ -226,15 +226,27 @@ end
 -- and the predicate answers nothing. The text the frame held before
 -- can never be read as the answer of this probe.
 --
+-- The echo frame. A second protected tooltip acknowledges each probe.
+-- After the reading is decoded, the decoded answer goes back into the
+-- echo frame as a plain number, with the same phase, and the width of
+-- the echo frame must be the width the calibration measured for that
+-- answer in that phase. So the layout still maps the decoded answer
+-- to the width the decode assumed. A mismatch, or a width that cannot
+-- be read, marks the reading unverified: the predicate answers nothing,
+-- and the state line says that the last reading is not verified, until
+-- a probe is acknowledged again. The echo frame holds a stale text
+-- only with the other phase, so a stale echo never matches.
+--
 -- Calibration. Out of combat, with plain numbers. The maximum mana
 -- must be a plain number above zero, because the game makes the
--- fraction from it. The six widths must be plain numbers above zero
--- that differ pairwise by more than the tolerance. The reader then
--- probes once with the curve in the middle of the range, and the
--- reading must come back. A failure at any step marks B unavailable
--- for this test, with the reason, and the reader falls back to the
--- next strategy. The next test, after combat or on request, tries
--- again: a calibration made before combat is kept in combat.
+-- fraction from it. On each frame the widths must be plain numbers
+-- above zero that differ pairwise by more than the tolerance: six on
+-- the answer frame and four on the echo frame. The reader then probes
+-- once with the curve in the middle of the range, and the reading must
+-- come back. A failure at any step marks B unavailable for this test,
+-- with the reason, and the reader falls back to the next strategy. The
+-- next test, after combat or on request, tries again: a calibration
+-- made before combat is kept in combat.
 local NO_VALUE = 1
 local MARKER = 1111
 local YES_VALUE = 1111111
@@ -244,20 +256,24 @@ local TOLERANCE = 0.5
 local ANY_MANA = 0.000000001     -- a billionth of the bar, below one point of any pool of mana
 local CHECK_PERCENT = 50         -- the curve the self-test probes with
 local ANSWER_FRAME = "HealerOOMManaAnswer"
+local ECHO_FRAME = "HealerOOMManaEcho"
 
--- The three texts of the answer frame, and their order.
+-- The texts of the frames, with their values. The answer frame takes
+-- all three. The echo frame takes the two answers.
 local CODES = { "marker", "no", "yes" }
+local ECHO_CODES = { "no", "yes" }
 local VALUES = { marker = MARKER, no = NO_VALUE, yes = YES_VALUE }
 
 local strategyB = {
     name = "B",
     reason = nil,        -- what kept B from working at its last test
-    widths = nil,        -- the calibrated widths, one row per phase
+    widths = nil,        -- the calibrated widths of the two frames, one row per phase each
     curves = {},         -- one step curve per percent, or false when the curve failed
     anyCurve = nil,      -- the curve of "above zero"
     answer = nil,        -- the answer frame: its frame and its font string
+    echo = nil,          -- the echo frame: its frame and its font string
     phase = 1,           -- the phase of the last probe
-    proved = false,      -- the last probe came back and was decoded
+    proved = false,      -- the last probe came back, decoded, and was acknowledged
 }
 
 -- Whether the player is in combat. An answer that is not true is not
@@ -391,58 +407,80 @@ local function makeFrame(name)
     return { frame = frame, text = text }
 end
 
--- Calibration: out of combat, with plain numbers. Measures the width
--- of the answer frame for each text in each phase, and checks that the
--- six widths can be told apart. Answers true, or false with the
--- reason. A calibration starts over: a probe must prove B again.
-local function calibrate()
-    strategyB.widths = nil
-    strategyB.proved = false
-    if strategyB.answer == nil then strategyB.answer = makeFrame(ANSWER_FRAME) end
-    if strategyB.answer == nil then
-        strategyB.reason = "the client makes no protected tooltip"
-        return false
-    end
-    local widths, every = {}, {}
+-- Measures the widths of a probe frame for its texts, in each phase,
+-- and checks that they can be told apart. Answers one row of widths per
+-- phase, or nil and the reason.
+local function measure(probeFrame, codes)
+    local rows, every = {}, {}
     for phase = 0, 1 do
         local row, trouble = {}, nil
-        for _, code in ipairs(CODES) do
-            local width, why = write(strategyB.answer, VALUES[code], phase)
+        for _, code in ipairs(codes) do
+            local width, why = write(probeFrame, VALUES[code], phase)
             row[code], trouble = width, why
             if width == nil then break end
         end
-        if trouble ~= nil then
-            strategyB.reason = "a width cannot be read: " .. trouble
-            return false
-        end
-        widths[phase + 1] = row
-        for _, code in ipairs(CODES) do every[#every + 1] = row[code] end
+        if trouble ~= nil then return nil, "a width cannot be read: " .. trouble end
+        rows[phase + 1] = row
+        for _, code in ipairs(codes) do every[#every + 1] = row[code] end
     end
     for first = 1, #every do
         for second = first + 1, #every do
             if math.abs(every[first] - every[second]) <= TOLERANCE then
-                strategyB.reason = "the widths cannot be told apart"
-                return false
+                return nil, "the widths cannot be told apart"
             end
         end
     end
-    strategyB.widths = widths
+    return rows
+end
+
+-- Calibration: out of combat, with plain numbers. Makes the two frames
+-- once, shows them at alpha 0 again, and measures the texts on each.
+-- Answers true, or false with the reason. A calibration starts over: a
+-- probe must prove B again.
+local function calibrate()
+    strategyB.widths = nil
+    strategyB.proved = false
+    if strategyB.answer == nil then strategyB.answer = makeFrame(ANSWER_FRAME) end
+    if strategyB.echo == nil then strategyB.echo = makeFrame(ECHO_FRAME) end
+    if strategyB.answer == nil or strategyB.echo == nil then
+        strategyB.reason = "the client makes no protected tooltip"
+        return false
+    end
+    local frames = { strategyB.answer, strategyB.echo }
+    for _, probeFrame in ipairs(frames) do
+        pcall(probeFrame.frame.SetAlpha, probeFrame.frame, 0)
+        pcall(probeFrame.frame.Show, probeFrame.frame)
+    end
+    local answer, trouble = measure(strategyB.answer, CODES)
+    if answer == nil then
+        strategyB.reason = trouble
+        return false
+    end
+    local echo
+    echo, trouble = measure(strategyB.echo, ECHO_CODES)
+    if echo == nil then
+        strategyB.reason = trouble
+        return false
+    end
+    strategyB.widths = { answer = answer, echo = echo }
     return true
 end
 
--- One probe, in two steps. First the marker: the answer frame is set
+-- One probe, in three steps. First the marker: the answer frame is set
 -- to the marker with the next phase, and its width must be the
 -- calibrated width of the marker. Then the secret: the curve evaluates
 -- on the mana, the result goes to the frame, and the width is decoded.
--- The marker again means that the write did not take. Answers true,
--- false, or nil when the reading is unverified. B is verified from a
--- probe that came back, and not from one that did not.
+-- The marker again means that the write did not take. Then the echo:
+-- the decoded answer goes back into the echo frame, and its width must
+-- be the calibrated one. Answers true, false, or nil when the reading
+-- is unverified. B is verified from a probe that came back, and not
+-- from one that did not.
 local function probe(curve)
     if strategyB.answer == nil or strategyB.widths == nil then return nil end
     local phase = 1 - strategyB.phase
     strategyB.phase = phase
     strategyB.proved = false
-    local row = strategyB.widths[phase + 1]
+    local row = strategyB.widths.answer[phase + 1]
     local marker = write(strategyB.answer, MARKER, phase)
     if marker == nil or math.abs(marker - row.marker) > TOLERANCE then return nil end
     local result = ask(UnitPowerPercent, "player", 0, false, curve)
@@ -451,6 +489,10 @@ local function probe(curve)
     if width == nil then return nil end
     local code = decode(width, row)
     if code ~= "yes" and code ~= "no" then return nil end
+    local echoed = write(strategyB.echo, VALUES[code], phase)
+    if echoed == nil or math.abs(echoed - strategyB.widths.echo[phase + 1][code]) > TOLERANCE then
+        return nil
+    end
     strategyB.proved = true
     return code == "yes"
 end

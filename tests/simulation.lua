@@ -357,6 +357,16 @@ left:SetText("50")
 assert(tip:GetWidth() == 18, 'and the width follows the text again')
 print('ok - a frame in game.layout.keepText keeps its text when a secret is written to it')
 
+-- A frame may answer a width that is not the one its text and its
+-- padding make, as a font that only that frame uses would. The layout
+-- engine has a knob for that too: game.layout.skew names the frame and
+-- says how far off its computed width is.
+game.layout.skew.HealerOOMProbeTip = 3
+assert(tip:GetWidth() == 21, 'the skew of a frame must be added to its computed width: 18 plus 3')
+game.layout.skew.HealerOOMProbeTip = nil
+assert(tip:GetWidth() == 18, 'a frame outside skew answers the width of its text and padding again')
+print('ok - a frame in game.layout.skew answers a width that far off')
+
 -- The printer. What the addon prints is what the player reads in the
 -- chat frame, whichever of the two paths the addon takes: print, or
 -- DEFAULT_CHAT_FRAME:AddMessage. Each line is recorded with its time.

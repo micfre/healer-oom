@@ -276,11 +276,13 @@ The layout engine is its own fake, in `tests/fake/layout.lua`. It computes the w
 | `game.layout.charWidth` | `7` | The width of a character of every text. `0` makes every text as wide as no text, so the widths of two texts cannot be told apart. |
 | `game.layout.secret` | `false` | Every width comes back as a secret. The client closed the layout channel. |
 | `game.layout.keepText` | `{}` | The names of frames whose font strings keep their text when a secret text is written to them. The write raises nothing and does not take. A plain text is written as usual. |
+| `game.layout.skew` | `{}` | How far off the computed width of a frame is, by frame name. A font that only that frame uses would do that. |
 
-The mana reader makes a protected tooltip, `HealerOOMManaAnswer`, that carries the reading of the curve probe. A suite that needs a fault on it names it in a knob:
+The mana reader makes two protected tooltips. `HealerOOMManaAnswer` carries the reading of the curve probe, and `HealerOOMManaEcho` acknowledges it. A suite that needs a fault on one of them names it in a knob:
 
 ```lua
 game.layout.keepText.HealerOOMManaAnswer = true   -- the frame keeps the marker
+game.layout.skew.HealerOOMManaEcho = 3            -- the echo answers a width that is 3 off
 ```
 
 A frame that took a secret has `HasSecretValues() == true`, and `SetToDefaults()` clears it.

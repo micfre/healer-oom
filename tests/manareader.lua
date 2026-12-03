@@ -317,6 +317,45 @@ assert(reader().Status().verified == true and reader().Status().state == "strate
     'and the reader is verified again')
 print('ok - a secret write that does not take leaves the marker, and the reading is unverified')
 
+-- A second protected tooltip, the echo frame, acknowledges each probe.
+-- After the reading is decoded, the answer goes back into the echo
+-- frame as a plain number, with the same phase, and the width of the
+-- echo frame must be the width the calibration measured for that
+-- answer. So the layout still maps the decoded answer to the width the
+-- decode assumed. A mismatch marks the reading unverified: the
+-- predicate answers nothing, and the reader says so, until a probe is
+-- acknowledged again. Three ways to fail: the echo frame is off by a
+-- skew, it is hidden, and the answer frame is off by a skew, so that
+-- the marker does not come back. The calibration after combat shows a
+-- hidden frame again.
+game = world()
+game.mana.current = 50000
+assert(reader().AtLeast(26) == true and reader().Status().verified == true, 'at half mana the predicate answers, acknowledged')
+game.layout.skew.HealerOOMManaEcho = 3
+assert(reader().AtLeast(26) == nil, 'a reading whose echo does not come back must answer nothing')
+assert(reader().Status().verified == false, 'and the reader is not verified')
+game.layout.skew.HealerOOMManaEcho = nil
+assert(reader().AtLeast(26) == true and reader().Status().verified == true,
+    'an echo frame that answers again acknowledges the reading again')
+HealerOOMManaEcho:Hide()
+assert(reader().AtLeast(26) == nil and reader().Status().verified == false,
+    'a hidden echo frame has no width, so it acknowledges nothing')
+-- The calibration after combat shows both frames again.
+game.player.inCombat = true
+game:Fire("PLAYER_REGEN_DISABLED")
+game.player.inCombat = false
+game:Fire("PLAYER_REGEN_ENABLED")
+assert(HealerOOMManaEcho:IsShown() and reader().AtLeast(26) == true and reader().Status().verified == true,
+    'the calibration after combat must show the echo frame again, and acknowledge the reading')
+game.layout.skew.HealerOOMManaAnswer = 3
+assert(reader().AtLeast(26) == nil and reader().Status().verified == false,
+    'an answer frame off by a skew does not show the marker, so the reading is unverified')
+game.layout.skew.HealerOOMManaAnswer = nil
+assert(reader().AtLeast(26) == true and reader().Status().verified == true, 'and the reading is acknowledged again')
+-- Nothing went out on the way, at half mana.
+assert(#game.chat.sent == 0, 'no line may go out while the readings are unverified, at half mana')
+print('ok - the echo frame acknowledges each probe, and a mismatch marks the reading unverified')
+
 -- Strategy C, the failed cast. The game fires UI_ERROR_MESSAGE when a
 -- cast fails, with the type of the error and its text. Under strategy C
 -- the reader hears the out-of-mana error, and only that one, and hands

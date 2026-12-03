@@ -20,9 +20,14 @@
 --                           to them: the write raises nothing and does
 --                           not take. A plain text is written as usual.
 --                           Empty by default.
+--   game.layout.skew        how far off the computed width of a frame
+--                           is, by frame name: skew["HealerOOMProbe"]
+--                           = 3 makes that frame 3 wider than its text
+--                           and its padding, as a font that only that
+--                           frame uses would. Empty by default.
 return function(world)
     local Frame, FontString = world.Frame, world.FontString
-    world.layout = { secret = false, charWidth = 7, keepText = {} }
+    world.layout = { secret = false, charWidth = 7, keepText = {}, skew = {} }
 
     -- The width of a font string is its text at charWidth a character.
     -- The engine reads the text the way the game does, secret or not.
@@ -56,12 +61,13 @@ return function(world)
         return width
     end
 
-    -- The engine itself. A suite may replace this one function.
+    -- The engine itself: the text of the font strings, the padding, and
+    -- the skew of the frame. A suite may replace this one function.
     function world.layout:Width(frame)
         local width = 0
         for _, field in ipairs(frame.fontStrings) do
             width = width + field:GetStringWidth()
         end
-        return width + (frame.padding.left or 0) + (frame.padding.right or 0)
+        return width + (frame.padding.left or 0) + (frame.padding.right or 0) + (self.skew[frame.name] or 0)
     end
 end
