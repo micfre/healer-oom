@@ -27,6 +27,7 @@ local FILES = {
     "ManaReader.lua",
     "ManaMonitor.lua",
     "DeathMonitor.lua",
+    "ResMonitor.lua",
     "Announcer.lua",
 }
 
@@ -139,7 +140,7 @@ print("ok - only the Announcer mentions the chat-send API")
 -- reader.
 local READER_APIS = {
     "UnitPower", "UnitPowerMax", "UnitPowerPercent",
-    "issecretvalue", "GetGameMessageInfo", "UI_ERROR_MESSAGE", "InCombatLockdown",
+    "GetGameMessageInfo", "UI_ERROR_MESSAGE", "InCombatLockdown",
 }
 for _, api in ipairs(READER_APIS) do
     for _, file in ipairs(listed) do
@@ -149,6 +150,18 @@ for _, api in ipairs(READER_APIS) do
     end
 end
 print("ok - only the ManaReader mentions the services of the mana")
+
+-- The secret guard is mentioned by two modules only, each for the one
+-- value the game may hide that it deals with: the ManaReader proves the
+-- mana numbers plain, and the ResMonitor asks whether the recipient of
+-- a cast is hidden. No other module touches a value the game may hide,
+-- so no other module asks the guard.
+for _, file in ipairs(listed) do
+    local text = readAll(ADDON_DIR .. "/" .. file)
+    assert(not text:find("issecretvalue", 1, true) or file == "ManaReader.lua" or file == "ResMonitor.lua",
+        "only the ManaReader and the ResMonitor may mention the secret guard, not " .. file)
+end
+print("ok - only the ManaReader and the ResMonitor mention the secret guard")
 
 -- The installer copies the whole folder. So the folder holds the
 -- manifest and the listed files, and nothing else: no leftover file, no
