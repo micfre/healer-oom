@@ -261,7 +261,10 @@ return function(world)
 
     FontString.GetUnboundedStringWidth = FontString.GetStringWidth
 
-    FontString.GetHeight = function() return 12 end
+    -- A font string is one line high: twelve units.
+    function FontString:GetHeight()
+        return 12
+    end
 
     FontString.GetWidth = function(self)
         local width = self:GetStringWidth()
