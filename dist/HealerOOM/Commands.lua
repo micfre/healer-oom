@@ -187,6 +187,33 @@ local function printTest()
     end
 end
 
+-- now: the manual announce. The saved out-of-mana message goes out
+-- through the same Send, at once, and names its kind so that the
+-- automatic line keeps its 30-second gap. The master switch and the
+-- out-of-mana switch apply; the group, role, and instance gates do not.
+-- A lockdown or a restriction state does not stop the attempt.
+local function printNow()
+    if ns.GetSetting("enabled") ~= true then
+        say("out-of-mana line not sent: the master switch is off.")
+        return
+    end
+    if ns.GetSetting("announceOutOfMana") ~= true then
+        say("out-of-mana line not sent: the out of mana announcement is off.")
+        return
+    end
+    local announcer = ns.Announcer
+    if type(announcer) ~= "table" or type(announcer.Send) ~= "function" then
+        say("out-of-mana line not sent: the Announcer module is not loaded.")
+        return
+    end
+    local sent, reason = announcer.Send(ns.GetSetting("oomMessage"), "OUT_OF_MANA")
+    if sent then
+        say("out-of-mana line sent.")
+    else
+        say("out-of-mana line not sent: " .. tostring(reason) .. ".")
+    end
+end
+
 -- Runs the word of the command. The rest of the line may be nil, empty,
 -- or padded with spaces, and the word matches without case.
 local function run(rest)
@@ -205,6 +232,8 @@ local function run(rest)
         printStatus()
     elseif word == "test" then
         printTest()
+    elseif word == "now" then
+        printNow()
     else
         say('unknown word "' .. word .. '". Type /oom help for the words.')
     end

@@ -304,3 +304,94 @@ for _, entry in ipairs(ATTEMPTS) do
     assert(printed(game)[1] == "Healer OOM: test line sent.", 'test must report the send when ' .. entry[1])
 end
 print('ok - test keeps the master switch, checks the channel, and attempts the send under lockdown')
+
+-- now is the manual announce: it sends the saved out-of-mana message
+-- through the same Send, at once, and names its kind so that the
+-- automatic line keeps the 30-second gap. It keeps the master switch
+-- and the out-of-mana switch, and it works solo on a custom channel and
+-- in a battleground.
+game = world()
+game:Slash("/oom now")
+line = sentLine(game)
+assert(line ~= nil and line.text == "Healer is OOM." and line.type == "PARTY" and line.target == nil,
+    'now must send the out-of-mana message to the Party channel with no target')
+assert(line.at == 0 and #game.chat.sent == 1, 'now must send at once, not on a poll, and only once')
+assert(printed(game)[1] == "Healer OOM: out-of-mana line sent.", 'now must say that the line went out')
+game:Advance(10)
+assert(#game.chat.sent == 1, 'now must not queue a second line')
+
+game = world({ channel = "CUSTOM", customChannel = "healercd", oomMessage = "Mana gone." })
+game.chat:Join("healercd")
+game:Slash("/oom now")
+line = sentLine(game)
+assert(line.text == "Mana gone." and line.type == "CHANNEL" and line.target == "healercd",
+    'now must send the saved message to the custom channel by name')
+
+game = world({ channel = "RAID", groupType = "RAID" })
+game.group:SetRaid(8)
+game:Slash("/oom now")
+line = sentLine(game)
+assert(line.type == "RAID" and line.target == nil, 'now must send to the Raid channel with no target')
+
+game = world({ channel = "CUSTOM", customChannel = "healercd" })
+game.chat:Join("healercd")
+game.group:SetSolo()
+game.player.role = "NONE"
+game:Slash("/oom now")
+assert(#game.chat.sent == 1 and sentLine(game).type == "CHANNEL",
+    'now must send while the player is solo: the group and role gates are skipped')
+
+game = world()
+game.group:SetInstance("party", 5)
+game.instance:Enter("pvp", "Warsong Gulch")
+game.player.role = "NONE"
+game:Slash("/oom now")
+assert(#game.chat.sent == 1 and sentLine(game).text == "Healer is OOM.",
+    'now must send in a battleground: the group, role, and instance gates are skipped')
+print('ok - now sends the saved out-of-mana message at once, to the channel, solo and in a battleground')
+
+-- A manual announce starts the 30-second gap of the automatic line of
+-- the same kind. A request raised right after it is dropped with the
+-- repeat gap, so a player cannot make the automatic line repeat.
+game = world()
+game:Slash("/oom now")
+HealerOOM.Announcer.Request("OUT_OF_MANA", "Healer is OOM.", function() return true end)
+game:Advance(0.5)
+assert(#game.chat.sent == 1, 'the automatic line must not follow the manual announce at once')
+assert(HealerOOM.Announcer.LastDrop().reason == "repeat gap: this line went out less than 30 seconds ago",
+    'the manual announce must start the repeat gap of the automatic line')
+print('ok - the manual announce starts the repeat gap of the out-of-mana line')
+
+-- now prints the reason when it cannot send. The master switch and the
+-- out-of-mana switch apply; the channel is checked; the game may refuse
+-- the send. Under lockdown and under a restriction state it attempts the
+-- send, and reports what the send answered.
+local NOW_REFUSALS = {
+    { "the master switch is off", { enabled = false }, nil,
+        "Healer OOM: out-of-mana line not sent: the master switch is off." },
+    { "the out-of-mana announcement is off", { announceOutOfMana = false }, nil,
+        "Healer OOM: out-of-mana line not sent: the out of mana announcement is off." },
+    { "the channel is not available", { channel = "RAID" }, nil,
+        "Healer OOM: out-of-mana line not sent: the Raid channel is not available: you are not in a raid." },
+    { "the game refuses the send", nil, function(g) g.chat.refuse = "forbidden" end,
+        "Healer OOM: out-of-mana line not sent: the game refused the send." },
+    { "the game refuses the send and raises", nil, function(g) g.chat.refuse = "error" end,
+        "Healer OOM: out-of-mana line not sent: the game refused the send." },
+}
+for _, entry in ipairs(NOW_REFUSALS) do
+    game = world(entry[2])
+    if entry[3] then entry[3](game) end
+    game:Slash("/oom now")
+    assert(#game.chat.sent == 0, 'now must send nothing when ' .. entry[1])
+    assert(printed(game)[1] == entry[4], 'when ' .. entry[1] .. ', now must print "' .. entry[4]
+        .. '", not "' .. tostring(printed(game)[1]) .. '"')
+end
+for _, entry in ipairs(ATTEMPTS) do
+    game = world()
+    entry[2](game)
+    game:Slash("/oom now")
+    assert(#game.chat.sent == 1 and sentLine(game).text == "Healer is OOM.",
+        'now must attempt the send when ' .. entry[1])
+    assert(printed(game)[1] == "Healer OOM: out-of-mana line sent.", 'now must report the send when ' .. entry[1])
+end
+print('ok - now prints the reason when it cannot send, and attempts the send under lockdown')
