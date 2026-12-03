@@ -1,0 +1,118 @@
+-- Death: "Healer has died." The DeathMonitor raises the death request on
+-- PLAYER_DEAD and re-arms on PLAYER_ALIVE and PLAYER_UNGHOST, and the
+-- line goes through the gates and the Announcer like every line. The
+-- suite drives only what a player lives through: the life state of the
+-- world, the events of the game, the clock, and the settings. It reads
+-- the chat recorder and the printer.
+
+local ADDON = dofile('tests/addon.lua')
+
+-- A healer in a party of five in the open world, logged in at time zero.
+-- The poll ticks at every half second from then.
+local function world(saved, setup)
+    local game = ADDON(setup)
+    game.player.role = "HEALER"
+    game.group:SetParty(5)
+    game:Login(saved)
+    return game
+end
+
+-- A death, as the game tells it. The addon follows the events; the knobs
+-- of the life state keep the world coherent with them.
+local function die(game)
+    game.player.dead = true
+    game:Fire("PLAYER_DEAD")
+end
+
+-- The player is alive again: PLAYER_ALIVE, when a resurrect is accepted
+-- before the release, and PLAYER_UNGHOST, when a ghost comes back.
+local function revive(game, event)
+    game.player.dead = false
+    game.player.ghost = false
+    game:Fire(event or "PLAYER_ALIVE")
+end
+
+-- The player releases to the graveyard: PLAYER_ALIVE, as a ghost.
+local function release(game)
+    game.player.dead = false
+    game.player.ghost = true
+    game:Fire("PLAYER_ALIVE")
+end
+
+local function unghost(game)
+    game.player.ghost = false
+    game:Fire("PLAYER_UNGHOST")
+end
+
+-- The group hears of the death once, on the first poll after it, in the
+-- Party channel. The line does not come again while the player lies dead,
+-- and nothing is printed to the player.
+local game = world()
+die(game)
+assert(#game.chat.sent == 0, 'the line must wait for the poll')
+game:Advance(0.5)
+local sent = game.chat.sent
+assert(#sent == 1, 'one death must send one line, not ' .. #sent)
+assert(sent[1].text == "Healer has died." and sent[1].type == "PARTY" and sent[1].target == nil,
+    'the line must be "Healer has died." in the Party channel, with no target')
+assert(sent[1].at == 0.5, 'the line must go out on the first poll after the death, at 0.5')
+game:Advance(60)
+assert(#game.chat.sent == 1, 'the line must not come again while the player lies dead')
+assert(#game.printed == 0, 'the addon must print nothing')
+print('ok - the group hears of the death once, and not again while the player lies dead')
+
+-- The line comes again after the player is alive and dies again. Each
+-- death is reported.
+game = world()
+die(game)
+game:Advance(0.5)
+revive(game)
+game:Advance(5)
+die(game)
+game:Advance(0.5)
+sent = game.chat.sent
+assert(#sent == 2, 'a second death must send a second line, not ' .. #sent .. ' lines')
+assert(sent[2].text == "Healer has died." and sent[2].at == 6.0,
+    'the second line must go out on the first poll after the second death, at 6.0')
+revive(game)
+game:Advance(5)
+die(game)
+game:Advance(0.5)
+assert(#game.chat.sent == 3 and game.chat.sent[3].at == 11.5, 'a third death must send a third line, at 11.5')
+print('ok - the line comes again after the player is alive and dies again')
+
+-- A ghost who comes back is alive too. The death announcement re-arms on
+-- PLAYER_ALIVE, when the ghost rises, and on PLAYER_UNGHOST, when the
+-- ghost returns; the next death is reported.
+game = world()
+die(game)
+game:Advance(0.5)
+release(game)
+game:Advance(5)
+unghost(game)
+game:Advance(5)
+die(game)
+game:Advance(0.5)
+assert(#game.chat.sent == 2 and game.chat.sent[2].at == 11.0,
+    'a death after a release and a return from the ghost must send the line again')
+print('ok - the death announcement re-arms on PLAYER_ALIVE and on PLAYER_UNGHOST')
+
+-- The line is the saved death message, and it goes to the channel of the
+-- settings: Raid with the chat type RAID, and a custom channel by name.
+game = world({ deathMessage = "I am dead." })
+die(game)
+game:Advance(0.5)
+assert(game.chat.sent[1].text == "I am dead.", 'the line must be the saved death message')
+game = world({ channel = "RAID", groupType = "RAID" })
+game.group:SetRaid(8)
+die(game)
+game:Advance(0.5)
+assert(game.chat.sent[1].text == "Healer has died." and game.chat.sent[1].type == "RAID",
+    'the death line must go to the Raid channel in a raid')
+game = world({ channel = "CUSTOM", customChannel = "healercd" })
+game.chat:Join("healercd")
+die(game)
+game:Advance(0.5)
+assert(game.chat.sent[1].type == "CHANNEL" and game.chat.sent[1].target == "healercd",
+    'the death line must go to the custom channel, by name')
+print('ok - the death line is the saved message, and it goes to the configured channel')

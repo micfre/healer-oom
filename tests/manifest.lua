@@ -24,6 +24,7 @@ local DIRECTIVES = {
 local FILES = {
     "Core.lua",
     "Context.lua",
+    "DeathMonitor.lua",
     "Announcer.lua",
 }
 
