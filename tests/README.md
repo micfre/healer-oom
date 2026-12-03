@@ -264,7 +264,7 @@ tip:Show()                         -- a hidden frame has no layout
 tip:GetWidth()                     -- the width the layout engine computes
 ```
 
-The layout engine computes the width of a frame from the text of its font strings and its padding. `game.layout.Width(frame)` is the function, and a suite may replace it. `game.layout.charWidth` is the width of a character. `game.layout.secret = true` makes every computed width a secret, which is how the client closes the curve probe. A frame with `SetWidth` answers that width. A hidden frame without a width of its own answers `0`.
+The layout engine is its own fake, in `tests/fake/layout.lua`. It computes the width of a frame from the text of its font strings and its padding. `game.layout.Width(frame)` is the function, and a suite may replace it. `game.layout.charWidth` is the width of a character. `game.layout.secret = true` makes every width a secret, which is how the client closes the layout channel: the curve probe of the mana reader cannot work then. A frame with `SetWidth` answers that width. A hidden frame without a width of its own answers `0`.
 
 A frame that took a secret has `HasSecretValues() == true`, and `SetToDefaults()` clears it.
 

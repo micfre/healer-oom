@@ -5,12 +5,14 @@
 -- clock comes first because recorders stamp their lines with its time,
 -- the secret service comes before the frames whose widths may be
 -- secret, and the frames come before the events that register on them.
--- The curves come after the chat service, which owns the Enum table
+-- The layout engine comes after the frames whose width it computes, and
+-- the curves come after the chat service, which owns the Enum table
 -- that names their type.
 return {
     "clock",
     "secret",
     "ui",
+    "layout",
     "events",
     "unit",
     "group",

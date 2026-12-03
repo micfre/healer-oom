@@ -4,13 +4,9 @@
 -- is game.Frame; a later ticket adds the methods its addon code needs.
 -- The addon of this ticket touches frames for two things only: events
 -- and the curve probe of a later ticket. So the fake stays small and
--- real: frames, font strings, tooltips with padding and width, scripts,
--- show and hide, alpha, and the protected answer.
---
--- The layout engine of the simulation computes a width from the text of
--- the font strings and the padding. game.layout.Width(frame) is the
--- function, and a suite may replace it. game.layout.secret makes every
--- computed width a secret, because the client can answer a secret width.
+-- real: frames, font strings, tooltips with padding, scripts, show and
+-- hide, alpha, and the protected answer. The widths come from the
+-- layout engine, its own service, which installs after this one.
 --
 -- The printer records what the addon prints, whichever path it takes:
 -- print, or DEFAULT_CHAT_FRAME:AddMessage. Each line keeps its time. The
@@ -21,7 +17,6 @@ return function(world)
     world.Frame = Frame
     world.frames = {}
     world.printed = {}
-    world.layout = { secret = false, charWidth = 7 }
 
     -- The aspects of the secret-value system that the methods below can
     -- set. An API that takes a secret marks its object with one of them.
@@ -189,25 +184,6 @@ return function(world)
         end
     end
 
-    -- The layout runs inside the game, so a frame that holds secrets
-    -- still answers a plain width: that is the channel the curve probe
-    -- relies on. The client can close it and answer a secret instead;
-    -- game.layout.secret is that switch. A frame without a width of its
-    -- own takes the width the layout engine computes. A hidden frame has
-    -- no layout, so a hidden frame without a width of its own is zero.
-    function Frame:GetWidth()
-        local width = self.width
-        if width == nil then
-            if not self:IsShown() then
-                width = 0
-            else
-                width = world.layout:Width(self)
-            end
-        end
-        if world.layout.secret then return world.secret:Wrap(width) end
-        return width
-    end
-
     -- Font strings hold text. SetText takes a secret. From then on the
     -- client refuses GetText to addon code, because the text aspect is
     -- secret: the simulation raises on the read.
@@ -253,23 +229,10 @@ return function(world)
     FontString.SetToDefaults = Frame.SetToDefaults
     FontString.markSecret = Frame.markSecret
 
-    function FontString:GetStringWidth()
-        local text = self.text
-        if text == nil then return 0 end
-        return #tostring(world.secret:Plain(text)) * world.layout.charWidth
-    end
-
-    FontString.GetUnboundedStringWidth = FontString.GetStringWidth
-
-    -- A font string is one line high: twelve units.
+    -- A font string is one line high: twelve units. Its width, and the
+    -- width of a frame, come from the layout engine.
     function FontString:GetHeight()
         return 12
-    end
-
-    FontString.GetWidth = function(self)
-        local width = self:GetStringWidth()
-        if world.layout.secret then return world.secret:Wrap(width) end
-        return width
     end
 
     -- The tooltip methods exist on GameTooltips only. The padding is
@@ -307,16 +270,5 @@ return function(world)
     function Frame:GetMinimumWidth()
         tooltip(self)
         return self.minimumWidth
-    end
-
-    -- The default layout engine: a frame is as wide as the text of its
-    -- font strings, at charWidth a character, plus its left and right
-    -- padding. The engine runs inside the game, so it may read a secret.
-    function world.layout:Width(frame)
-        local width = 0
-        for _, field in ipairs(frame.fontStrings) do
-            width = width + field:GetStringWidth()
-        end
-        return width + (frame.padding.left or 0) + (frame.padding.right or 0)
     end
 end
