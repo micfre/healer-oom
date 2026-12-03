@@ -53,3 +53,8 @@ Announcer.lua
 # Announcer answer for its status block, long after every file loaded,
 # so its place is free; the specification lists it after the Announcer.
 Options.lua
+
+# The Commands register the two names of the one slash key and run the
+# words. They call the same modules the page calls, long after every file
+# loaded, so their place is free; the specification lists them last.
+Commands.lua

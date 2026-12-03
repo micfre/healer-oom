@@ -30,6 +30,7 @@ local FILES = {
     "ResMonitor.lua",
     "Announcer.lua",
     "Options.lua",
+    "Commands.lua",
 }
 
 local function readAll(path)

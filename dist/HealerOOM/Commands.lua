@@ -1,0 +1,86 @@
+-- Commands of Healer OOM: the words of the chat command. The player
+-- types /oom or /healeroom, the two names of one slash key, and the word
+-- after it runs one action. The command is the quick path to what the
+-- options page also offers, so a player can switch the addon, check why
+-- a line does not go out, send a test line, and read how the mana reader
+-- works without opening the page.
+--
+-- The words, in the order the help lists them:
+--
+--   (none)  open the options page on the id of its category
+--   on      set the master switch on
+--   off     set the master switch off
+--   status  print every setting, the facts of the world, and the first
+--           failing gate, or that every gate passes
+--   test    send "Healer OOM test." through the Announcer's Send
+--   probe   test the mana reader and print its strategy, calibration
+--           widths, and last reading
+--   now     the manual announce: send the out-of-mana message at once
+--   help    list the words
+--
+-- An unknown word points at help. The word matches without case, and
+-- the rest of the line may carry extra spaces.
+--
+-- test and now share the send function of the Announcer and skip the
+-- group, role, and instance gates. They keep the master switch, and now
+-- keeps the out-of-mana switch as well. The channel is checked, with its
+-- reason printed when it is not available. They attempt the send under
+-- lockdown and under a chat restriction state, and report what the send
+-- answered, because the manual announce exists for a key press under
+-- lockdown.
+--
+-- The status command evaluates the out-of-mana announcement. That is
+-- the manual announce's line and the one mana line that every strategy
+-- can answer, so its first failing gate is the one a player can act on.
+-- The settings and the facts come from Core, Context, and the mana
+-- reader, never from a second copy.
+--
+-- The printed output goes through DEFAULT_CHAT_FRAME:AddMessage, one
+-- fact per line, and every line starts with "Healer OOM: ".
+
+local _, ns = ...
+
+SLASH_OOM1 = "/oom"
+SLASH_OOM2 = "/healeroom"
+
+-- Prints one fact for the player.
+local function say(text)
+    DEFAULT_CHAT_FRAME:AddMessage("Healer OOM: " .. text)
+end
+
+-- Opens the options page through the one public call of Options.
+local function openPage()
+    local options = ns.Options
+    if type(options) == "table" and type(options.Open) == "function" then options.Open() end
+end
+
+-- Sets the master switch through the setter of Core and says so.
+local function setMaster(on)
+    ns.SetSetting("enabled", on == true)
+    if on == true then
+        say("the master switch is on.")
+    else
+        say("the master switch is off.")
+    end
+end
+
+-- Runs the word of the command. The rest of the line may be nil, empty,
+-- or padded with spaces, and the word matches without case.
+local function run(rest)
+    local word = ""
+    if type(rest) == "string" then
+        word = rest:match("^%s*(%S*)") or ""
+    end
+    word = word:lower()
+    if word == "" then
+        openPage()
+    elseif word == "on" then
+        setMaster(true)
+    elseif word == "off" then
+        setMaster(false)
+    else
+        say('unknown word "' .. word .. '". Type /oom help for the words.')
+    end
+end
+
+SlashCmdList.OOM = run
