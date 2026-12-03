@@ -4,6 +4,10 @@
 --
 --   local game = dofile('tests/addon.lua')()
 --
+-- An optional function runs between the fakes and the addon files:
+--
+--   local game = dofile('tests/addon.lua')(function(world) world:RemoveEvent("X") end)
+--
 -- A session installs the fakes of the game services first. One file
 -- under tests/fake fakes one service, and tests/fake/order.lua lists
 -- those files, so a new fake needs no change here. Then the loader runs
@@ -37,7 +41,11 @@ local function readManifest()
     return directives, files
 end
 
-local function newSession()
+-- An optional setup runs after the fakes are in place and before the
+-- addon files load, for a scenario that needs a knob, a missing event,
+-- or a missing API during the load itself:
+--   dofile('tests/addon.lua')(function(world) world:RemoveEvent("X") end)
+local function newSession(setup)
     local world = {}
     local directives, files = readManifest()
     world.addonName = FOLDER
@@ -61,6 +69,8 @@ local function newSession()
         dofile("tests/fake/" .. service .. ".lua")(world)
     end
 
+    if setup then setup(world) end
+
     local namespace = {}
     world.namespace = namespace
     for _, file in ipairs(files) do
@@ -74,5 +84,5 @@ end
 -- The module is callable, so a suite starts a session with one call,
 -- and it carries the paths for the suites that read the manifest.
 return setmetatable({ ADDON_DIR = ADDON_DIR, MANIFEST = MANIFEST }, {
-    __call = function() return newSession() end,
+    __call = function(_, setup) return newSession(setup) end,
 })
