@@ -200,6 +200,15 @@ assert(HealerOOM.GetSetting("channel") == "PARTY" and HealerOOM.GetSetting("grou
     'the getter answers what the setters stored')
 HealerOOMDB.lowManaThreshold = 99
 assert(HealerOOM.GetSetting("lowManaThreshold") == 25, 'the getter answers the default for a value that went wrong')
+-- A switch that is off is a false value, and it must come back as false.
+-- The master switch off must read back as off, or every gate would pass.
+HealerOOM.SetSetting("enabled", false)
+assert(HealerOOM.GetSetting("enabled") == false,
+    'the getter must answer false for a switch that is off, not its default')
+HealerOOM.SetSetting("announceDeath", false)
+assert(HealerOOM.GetSetting("announceDeath") == false,
+    'the getter must answer false for an announcement that is switched off')
+HealerOOM.SetSetting("enabled", true)
 assert(HealerOOM.SetSetting("nope", 1) == nil and HealerOOMDB.nope == nil, 'a setting that does not exist stores nothing')
 assert(HealerOOM.GetSetting("nope") == nil, 'a setting that does not exist answers nil')
 print('ok - the setters validate every kind of setting and write the saved table at once')

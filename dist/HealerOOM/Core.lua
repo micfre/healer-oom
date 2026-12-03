@@ -131,7 +131,9 @@ end
 -- The setters. A setter stores a valid value and answers it; a wrong
 -- value becomes the default of the setting. A setting that does not
 -- exist stores nothing and answers nil. The getter answers the stored
--- value through the same rule, so it never answers a wrong value.
+-- value through the same rule, so it never answers a wrong value. A
+-- switch that is off is a false value, so the getter reads the field on
+-- its own and not through "and ... or", which would turn false into nil.
 function ns.SetSetting(key, value)
     local cleaned = cleanedSetting(key, value)
     if cleaned == nil then return nil end
@@ -141,7 +143,8 @@ end
 
 function ns.GetSetting(key)
     local saved = HealerOOMDB
-    local value = type(saved) == "table" and saved[key] or nil
+    local value = nil
+    if type(saved) == "table" then value = saved[key] end
     return cleanedSetting(key, value)
 end
 
