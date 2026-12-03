@@ -198,6 +198,56 @@ UnitPower("target", 1)
 assert(game.mana.reads == reads + 2, 'only a read of the player\'s mana counts, not ' .. (game.mana.reads - reads))
 print('ok - the simulation counts the reads of the player\'s mana')
 
+-- Curves. C_CurveUtil.CreateCurve makes a curve with no points,
+-- SetType makes it a step curve, and AddPoint adds a point. A step
+-- curve snaps: an input answers the value of the last point at or left
+-- of it. So a step curve for "at or above a quarter of the bar" has
+-- its step at 0.25, and an input of exactly 0.25 answers the high
+-- value. The simulation counts the curves it made. Addon code may not
+-- hand a secret to a curve: the client raises, and so does the
+-- simulation.
+game.mana.current, game.mana.max = 50000, 100000
+local made = game.curves.made
+local curve = C_CurveUtil.CreateCurve()
+curve:SetType(Enum.LuaCurveType.Step)
+curve:AddPoint(0, 1)
+curve:AddPoint(0.25, 1111111)
+assert(game.curves.made == made + 1, 'CreateCurve must count the curve it made')
+assert(curve:Evaluate(0) == 1, 'at zero the curve answers the low value')
+assert(curve:Evaluate(0.2499) == 1, 'just below the step the curve answers the low value')
+assert(curve:Evaluate(0.25) == 1111111, 'at the step the curve answers the high value')
+assert(curve:Evaluate(0.2501) == 1111111 and curve:Evaluate(1) == 1111111,
+    'above the step, up to the whole bar, the curve answers the high value')
+raises("a secret as the type", function() curve:SetType(game.secret:Wrap(1)) end)
+raises("a secret as a point", function() curve:AddPoint(0, game.secret:Wrap(1)) end)
+raises("a secret as the input", function() return curve:Evaluate(game.secret:Wrap(0.5)) end)
+local empty = C_CurveUtil.CreateCurve()
+empty:SetType(Enum.LuaCurveType.Step)
+assert(empty:Evaluate(0.5) == 0, 'a curve with no point answers zero')
+print('ok - a step curve answers the low value below its point and the high value from it on; a secret argument raises')
+
+-- UnitPowerPercent with a curve evaluates the curve with the mana as a
+-- fraction from 0 to 1, and the answer is a secret whenever the mana
+-- is: the game did the comparison, not the addon. The percent is the
+-- fraction as a plain number without a curve. game.mana.percentReads
+-- counts every ask.
+game.mana.secret = true
+local asks = game.mana.percentReads
+local answer = UnitPowerPercent("player", 0, false, curve)
+assert(game.mana.percentReads == asks + 1, 'UnitPowerPercent must count the ask')
+assert(issecretvalue(answer) and game.secret:Plain(answer) == 1111111,
+    'at half the mana the curve answers its high value, as a secret')
+game.mana.current = 20000
+answer = UnitPowerPercent("player", 0, false, curve)
+assert(issecretvalue(answer) and game.secret:Plain(answer) == 1,
+    'at a fifth of the mana the curve answers its low value, as a secret')
+raises("arithmetic on the curve answer", function() return answer + 0 end)
+game.mana.secret = false
+assert(UnitPowerPercent("player", 0, false, curve) == 1, 'with plain mana the answer is plain')
+game.mana.current, game.mana.max = 50000, 100000
+assert(UnitPowerPercent("player", 0) == 50, 'without a curve the answer is the percent')
+print('ok - UnitPowerPercent evaluates a curve on the mana and answers a secret when the mana is secret')
+
 -- The two table tests of the secret system answer for plain tables and
 -- for tables that hold secrets.
 assert(issecrettable({}) == false and canaccesstable({}) == true,
