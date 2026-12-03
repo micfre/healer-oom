@@ -395,3 +395,198 @@ for _, entry in ipairs(ATTEMPTS) do
     assert(printed(game)[1] == "Healer OOM: out-of-mana line sent.", 'now must report the send when ' .. entry[1])
 end
 print('ok - now prints the reason when it cannot send, and attempts the send under lockdown')
+
+-- probe prints how the mana reader works on this client: the strategy,
+-- whether it is verified, why each strategy is out when none works, the
+-- calibration widths of the curve probe, and the last reading. It asks
+-- the reader for a fresh self-test first. One fact per line. Each
+-- scenario is one strategy state.
+local function assertProbe(game, expected)
+    local lines = printed(game)
+    assert(#lines == #expected, 'probe must print ' .. #expected .. ' lines, not ' .. #lines)
+    for index, line in ipairs(expected) do
+        assert(lines[index] == line, 'probe line ' .. index .. ' must be "' .. line .. '", not "' .. tostring(lines[index]) .. '"')
+    end
+    for index, entry in ipairs(game.printed) do
+        assert(entry.via == "chat frame", 'probe line ' .. index .. ' must print through the chat frame')
+        assert(entry.text:sub(1, 12) == "Healer OOM: ", 'every printed line must start with "Healer OOM: "')
+    end
+end
+
+-- Strategy A: the game shows the mana numbers. There is no calibration
+-- and no reading of the curve probe to report.
+game = world(nil, function(w) w.mana.secret = false end)
+game:Slash("/oom probe")
+assertProbe(game, {
+    "Healer OOM: strategy: A",
+    "Healer OOM: state: strategy A: the game shows the mana numbers",
+    "Healer OOM: verified: yes",
+    "Healer OOM: calibration: none",
+    "Healer OOM: last reading: none",
+})
+print('ok - probe reports strategy A, with no calibration and no last reading')
+
+-- Strategy B, verified: the curve probe measures four rows of widths,
+-- two frames in two phases, and its self-test reading comes back. The
+-- widths are the plain numbers of the simulation: a character is 7 wide,
+-- the padding is 12, and the phase adds 150.
+game = world()
+game:Slash("/oom probe")
+assertProbe(game, {
+    "Healer OOM: strategy: B",
+    "Healer OOM: state: strategy B: the curve probe is verified",
+    "Healer OOM: verified: yes",
+    "Healer OOM: calibration: answer phase 0: marker 40, no 19, yes 61",
+    "Healer OOM: calibration: answer phase 1: marker 190, no 169, yes 211",
+    "Healer OOM: calibration: echo phase 0: no 19, yes 61",
+    "Healer OOM: calibration: echo phase 1: no 169, yes 211",
+    "Healer OOM: last reading: yes, verified, at 0",
+})
+print('ok - probe reports strategy B verified, with its calibration widths and last reading')
+
+-- B unavailable: the layout channel is closed, so the widths are
+-- secret, and strategy C takes over. There is no calibration or reading
+-- of the curve probe, and C is not verified until it hears a cast.
+game = world(nil, function(w) w.layout.secret = true end)
+game:Slash("/oom probe")
+assertProbe(game, {
+    "Healer OOM: strategy: C",
+    "Healer OOM: state: strategy C: failed casts only; the zero-mana rule does not apply",
+    "Healer OOM: verified: no",
+    "Healer OOM: calibration: none",
+    "Healer OOM: last reading: none",
+})
+print('ok - probe reports strategy C when the curve probe cannot read a width')
+
+-- Strategy C is verified by a failed cast it heard. The cast comes in
+-- combat, and the fresh self-test of the probe keeps the strategy.
+game = world(nil, function(w) w.layout.secret = true end)
+game.player.inCombat = true
+game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
+game:Slash("/oom probe")
+assertProbe(game, {
+    "Healer OOM: strategy: C",
+    "Healer OOM: state: strategy C: failed casts only; the zero-mana rule does not apply",
+    "Healer OOM: verified: yes",
+    "Healer OOM: calibration: none",
+    "Healer OOM: last reading: none",
+})
+print('ok - probe reports strategy C verified after a failed cast')
+
+-- No strategy: the reader says why each one is out, on one line of its
+-- own. The mana is hidden, the maximum mana is hidden, and the client
+-- has no combat question.
+game = world(nil, function(w)
+    w:RemoveApi("InCombatLockdown")
+    w.mana.maxSecret = true
+end)
+game:Slash("/oom probe")
+assertProbe(game, {
+    "Healer OOM: strategy: none",
+    "Healer OOM: state: no strategy works: the mana cannot be read",
+    "Healer OOM: verified: no",
+    "Healer OOM: detail: A: the mana is hidden; B: the maximum mana is hidden; C: the client has no combat question",
+    "Healer OOM: calibration: none",
+    "Healer OOM: last reading: none",
+})
+print('ok - probe reports that no strategy works, with the reason of each')
+
+-- probe asks the reader for a fresh self-test, so a client that recovers
+-- finds its strategy again. The widths cannot be told apart at the
+-- login; they can when the player types the command.
+game = world(nil, function(w) w.layout.charWidth = 0 end)
+game.layout.charWidth = 7
+game:Slash("/oom probe")
+assertProbe(game, {
+    "Healer OOM: strategy: B",
+    "Healer OOM: state: strategy B: the curve probe is verified",
+    "Healer OOM: verified: yes",
+    "Healer OOM: calibration: answer phase 0: marker 40, no 19, yes 61",
+    "Healer OOM: calibration: answer phase 1: marker 190, no 169, yes 211",
+    "Healer OOM: calibration: echo phase 0: no 19, yes 61",
+    "Healer OOM: calibration: echo phase 1: no 169, yes 211",
+    "Healer OOM: last reading: yes, verified, at 0",
+})
+print('ok - probe asks for a fresh self-test, and strategy B comes back when the widths can be told apart')
+
+-- help lists every word, one per line, and the two ways to open the
+-- page. The words match without case and after extra spaces, and an
+-- unknown word points at help. The handler also takes nil and an empty
+-- line, as the client may hand it either.
+local HELP = {
+    "Healer OOM: commands:",
+    "Healer OOM: /oom: open the page.",
+    "Healer OOM: /healeroom: the same command.",
+    "Healer OOM: on: turn the master switch on.",
+    "Healer OOM: off: turn the master switch off.",
+    "Healer OOM: status: print the settings and the first failing gate.",
+    "Healer OOM: test: send a test line to the channel.",
+    "Healer OOM: probe: print how the mana reader works on this client.",
+    "Healer OOM: now: send the out-of-mana message at once, for a macro.",
+    "Healer OOM: help: list the commands.",
+}
+local function assertPrinted(game, expected)
+    local lines = printed(game)
+    assert(#lines == #expected, 'the command must print ' .. #expected .. ' lines, not ' .. #lines)
+    for index, line in ipairs(expected) do
+        assert(lines[index] == line, 'printed line ' .. index .. ' must be "' .. line .. '", not "' .. tostring(lines[index]) .. '"')
+    end
+end
+game = world()
+game:Slash("/OOM   HELP")
+assertPrinted(game, HELP)
+game = world()
+game:Slash("/healeroom help")
+assertPrinted(game, HELP)
+print('ok - help lists every word, without case and after extra spaces, under either name')
+
+-- An unknown word prints the word and points at help. A known word
+-- after an unknown one does not run.
+game = world()
+game:Slash("/oom dance")
+assertPrinted(game, { 'Healer OOM: unknown word "dance". Type /oom help for the words.' })
+game = world()
+game:Slash("/HEALEROOM   Dance")
+assertPrinted(game, { 'Healer OOM: unknown word "dance". Type /oom help for the words.' })
+assert(#game.chat.sent == 0, 'an unknown word must send nothing to the group')
+print('ok - an unknown word prints the word and points at help')
+
+-- The bare command takes nil or an empty line, as the client may hand
+-- the handler either. Both open the page.
+game = world()
+local before = #callsNamed(game, "OpenToCategory")
+SlashCmdList.OOM(nil)
+SlashCmdList.OOM("   ")
+assert(#callsNamed(game, "OpenToCategory") == before + 2, 'nil or an empty line must open the page')
+assert(#printed(game) == 0, 'nil or an empty line must print nothing')
+print('ok - nil and an empty line open the page')
+
+-- One key, two names: every word behaves the same under /oom and under
+-- /healeroom. Each row types the command under both names, in a fresh
+-- session, and compares what the player sees: the printed lines, the
+-- chat lines with their type and target, and the page opens.
+local function observe(game)
+    local printedLines = {}
+    for index, entry in ipairs(game.printed) do printedLines[index] = entry.text end
+    local sentLines = {}
+    for index, entry in ipairs(game.chat.sent) do
+        sentLines[index] = entry.text .. "|" .. entry.type .. "|" .. tostring(entry.target)
+    end
+    local opens = {}
+    for index, call in ipairs(callsNamed(game, "OpenToCategory")) do opens[index] = tostring(call.args[1]) end
+    return table.concat(printedLines, "\n") .. "\n-- sent --\n" .. table.concat(sentLines, "\n")
+        .. "\n-- opens --\n" .. table.concat(opens, ",")
+end
+local WORDS = { "", "on", "off", "status", "test", "probe", "now", "help", "dance" }
+for _, word in ipairs(WORDS) do
+    local first = world()
+    first:Slash("/oom " .. word)
+    local firstSeen = observe(first)
+    local second = world()
+    second:Slash("/healeroom " .. word)
+    local secondSeen = observe(second)
+    assert(firstSeen == secondSeen,
+        'the word "' .. word .. '" must behave the same under /oom and /healeroom:\n'
+            .. firstSeen .. "\n--\n" .. secondSeen)
+end
+print('ok - every word behaves the same under /oom and under /healeroom')

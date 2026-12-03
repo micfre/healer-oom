@@ -30,7 +30,7 @@ Luacheck does **not** enforce the Lua 5.1 syntax. It accepts `//`, bitwise opera
 | `runtime.lua` | The entry point: the addon table, the defaults after a fresh login, the fallback to the default for a wrong saved value, the setters, the account-wide table, the quiet load, and the poll timer. |
 | `simulation.lua` | The headless game simulation itself: secrets, the clock, frames, the layout engine, the curves, the event furnace, the chat recorder, the group, the instance, the game messages, the cast in progress, the absent APIs, slash commands, add-on metadata, the count of the reads of the mana, the settings spy, the show and hide scripts, and the widgets of the options page. A failure here is a failure of the simulation, not of the addon. |
 | `context.lua` | The gates: every gate in the order of the specification, the first failing gate, the three group types as exact matches, the role as the only healer test, the battleground and arena rules, the only-in-instance option, the channel, the lockdown, the alive gate, and gate 9 with and without an answer from the mana reader. |
-| `manareader.lua` | The mana reader: strategy A when the numbers pass the guard, every predicate at its boundary, strategy B through the curve probe when the layout channel verifies, strategy C by name, by text, and by number, only in combat, once in 60 seconds, the re-test after combat, the state line and the answer for gate 9, the exact percent while the page-shown switch is on, and that no path touches a secret number. |
+| `manareader.lua` | The mana reader: strategy A when the numbers pass the guard, every predicate at its boundary, strategy B through the curve probe when the layout channel verifies, strategy C by name, by text, and by number, only in combat, once in 60 seconds, the re-test after combat, the state line and the answer for gate 9, the exact percent while the page-shown switch is on, the output of the probe command for every strategy state, and that no path touches a secret number. |
 | `manamonitor.lua` | The mana lines: low mana at or below the threshold and above zero, out of mana below its threshold and above zero, nothing at exactly zero, the double crossing, the re-arm at the threshold plus ten, the same line at most once in 30 seconds, three seconds between any two lines, the drop of a waiting line, combat, gate 9, how many predicates a poll asks, the line from a failed cast under strategy C, and the curve probe under strategy B. |
 | `announcer.lua` | The queue and the send: the routing to Party, Raid, and a custom channel, the three-second spacing, the drop of a line that is too old or no longer true, with the reason its check names, the drop with a reason on an unavailable channel, under lockdown, with the restriction state above zero, and on a refused send, the priority by pairs and with all four lines waiting, the call-back on send, the repeat gap of a mana line, and that Say is never used. |
 | `death.lua` | The death line: once per death, again after the player is alive, the suppression and the clearing of the other lines while dead, and no line when any gate fails. |
@@ -348,7 +348,7 @@ game:Slash("/oom status")
 
 ### The surfaces on the namespace
 
-The player sees a line in the chat, a printed line, or the page. A few answers of the addon have no face yet, because the page and the status command come with later tickets. A suite reads those through the namespace, the way those tickets will. Each is a public surface with one shape:
+The player sees a line in the chat, a printed line, or the page. A few answers of the addon are read through the namespace, because a suite wants the answer itself rather than the face the player sees. Each is a public surface with one shape:
 
 | Call | Answer |
 | --- | --- |
@@ -365,6 +365,7 @@ The player sees a line in the chat, a printed line, or the page. A few answers o
 | `HealerOOM.ManaReader.SetPageShown(shown)` | Turns the switch of the exact percent. The options page calls it on show and on hide, and a suite calls it directly. |
 | `HealerOOM.ManaReader.ExactPercent()` | The exact percent of the last search while the switch is on, or `nil` while it is off or when the strategy cannot answer. One search runs per poll while the switch is on. |
 | `HealerOOM.ManaReader.SelfTest()` | Tests the strategies again and picks the first that is available. The reader does so at login and after combat; the probe command calls it. |
+| `HealerOOM.Options.Open()` | Opens the options page through `Settings.OpenToCategory` on the numeric id of its category. Answers whether the call went through. The bare command calls it. |
 | `HealerOOM.OnPoll(poller)` | Registers a function that receives every poll, with the time of the tick. The modules of the addon register theirs this way. |
 
 The answer of Context is the one place that knows a gate failed; the recorder only knows that no line came. So the context suite reads the answer, and the death suite reads the recorder.

@@ -214,6 +214,71 @@ local function printNow()
     end
 end
 
+-- The calibration widths of one row of the reader's report, one fact per
+-- line: the answer frame carries the marker, the echo frame does not.
+local function calibrationLine(row)
+    local line = "calibration: " .. row.frame .. " phase " .. row.phase .. ": "
+    if row.marker ~= nil then line = line .. "marker " .. row.marker .. ", " end
+    return line .. "no " .. row.no .. ", yes " .. row.yes
+end
+
+-- The last reading of the curve probe, one fact: what it answered,
+-- whether it was verified, and when it came. Nothing read yet says none.
+local function readingLine(reading)
+    if type(reading) ~= "table" then return "last reading: none" end
+    local answer = "no answer"
+    if reading.answer == true then
+        answer = "yes"
+    elseif reading.answer == false then
+        answer = "no"
+    end
+    local line = "last reading: " .. answer
+    if reading.verified == true then
+        line = line .. ", verified"
+    else
+        line = line .. ", not verified: " .. tostring(reading.reason)
+    end
+    if type(reading.at) == "number" then line = line .. ", at " .. reading.at end
+    return line
+end
+
+-- probe: a fresh self-test of the mana reader, then its strategy, its
+-- state, whether it is verified, why each strategy is out when none
+-- works, the calibration widths, and the last reading.
+local function printProbe()
+    local reader = ns.ManaReader
+    if type(reader) ~= "table" or type(reader.SelfTest) ~= "function" or type(reader.Status) ~= "function" then
+        say("probe: the mana reader is not loaded")
+        return
+    end
+    reader.SelfTest()
+    local status = reader.Status()
+    say("strategy: " .. (status.strategy or "none"))
+    say("state: " .. tostring(status.state))
+    say("verified: " .. (status.verified == true and "yes" or "no"))
+    if status.detail ~= nil then say("detail: " .. tostring(status.detail)) end
+    if type(status.calibration) == "table" then
+        for _, row in ipairs(status.calibration) do say(calibrationLine(row)) end
+    else
+        say("calibration: none")
+    end
+    say(readingLine(status.reading))
+end
+
+-- help: every word, one per line, and the two ways to open the page.
+local function printHelp()
+    say("commands:")
+    say("/oom: open the page.")
+    say("/healeroom: the same command.")
+    say("on: turn the master switch on.")
+    say("off: turn the master switch off.")
+    say("status: print the settings and the first failing gate.")
+    say("test: send a test line to the channel.")
+    say("probe: print how the mana reader works on this client.")
+    say("now: send the out-of-mana message at once, for a macro.")
+    say("help: list the commands.")
+end
+
 -- Runs the word of the command. The rest of the line may be nil, empty,
 -- or padded with spaces, and the word matches without case.
 local function run(rest)
@@ -234,6 +299,10 @@ local function run(rest)
         printTest()
     elseif word == "now" then
         printNow()
+    elseif word == "probe" then
+        printProbe()
+    elseif word == "help" then
+        printHelp()
     else
         say('unknown word "' .. word .. '". Type /oom help for the words.')
     end
