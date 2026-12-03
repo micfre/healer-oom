@@ -10,9 +10,15 @@
 local ADDON = dofile('tests/addon.lua')
 
 -- A healer in a party of five in the open world, logged in at time zero.
--- A saved table and a setup function change that world.
+-- A saved table and a setup function change that world. The layout
+-- channel is closed by default, as on a realm that answers a secret
+-- width: the curve probe cannot work, so strategy C is at work, and a
+-- scenario that wants another strategy opens the channel in its setup.
 local function world(saved, setup)
-    local game = ADDON(setup)
+    local game = ADDON(function(w)
+        w.layout.secret = true
+        if setup then setup(w) end
+    end)
     game.player.role = "HEALER"
     game.group:SetParty(5)
     game:Login(saved)
@@ -763,8 +769,9 @@ local function assertLine(prefix, expected)
 end
 
 -- A healer in a party of five in the open world, on a client that hides
--- the mana: strategy C is at work, every gate passes for three of the
--- four lines, and the low mana line has no answer.
+-- the mana and closes the layout channel: strategy C is at work, every
+-- gate passes for three of the four lines, and the low mana line has no
+-- answer.
 game = world()
 game:ShowPage(page())
 assertLine("Mana reader: ", "Mana reader: strategy C: failed casts only; the zero-mana rule does not apply")
@@ -788,11 +795,15 @@ game:ShowPage(page())
 assertLine("Mana reader: ", "Mana reader: strategy A: the game shows the mana numbers")
 assertLine("Every gate passes: ", "Every gate passes: the lines can go out")
 -- With no strategy at all, the reader says why, and both mana lines
--- fail gate 9.
-game = world(nil, function(w) w:RemoveApi("InCombatLockdown") end)
+-- fail gate 9. The maximum is hidden too, so that strategy B reports
+-- the one reason and not the failure of a probe.
+game = world(nil, function(w)
+    w:RemoveApi("InCombatLockdown")
+    w.mana.maxSecret = true
+end)
 game:ShowPage(page())
 assertLine("Mana reader: ",
-    "Mana reader: no strategy works: the mana cannot be read (A: the mana is hidden; C: the client has no combat question)")
+    "Mana reader: no strategy works: the mana cannot be read (A: the mana is hidden; B: the maximum mana is hidden; C: the client has no combat question)")
 assertLine("First failing gate: ", "First failing gate: 9, mana reader: the mana cannot be read: no strategy works")
 print('ok - the status block names the strategy and the state of the mana reader, and the gate that fails')
 
