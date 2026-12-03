@@ -13,6 +13,7 @@ return {
     "unit",
     "group",
     "instance",
+    "messages",
     "chat",
     "slash",
     "metadata",
