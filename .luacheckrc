@@ -29,4 +29,7 @@ globals = {
     "C_ChatInfo",
     "C_RestrictedActions",
     "Enum",
+    "UnitPower",
+    "UnitPowerMax",
+    "issecretvalue",
 }
