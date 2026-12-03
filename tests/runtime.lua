@@ -14,3 +14,8 @@ assert(HealerOOM == game.namespace,
     'the addon table must be the private table that the game hands to every file')
 print('ok - the addon table exists right after the load, as the namespace the game handed out')
 
+-- The load itself says nothing: no chat line to the group, no line in
+-- the player's chat frame, nothing in the client's output.
+assert(#game.chat.sent == 0, 'the load must send no chat line')
+assert(#game.printed == 0, 'the load must print no line')
+print('ok - the load sends no chat line and prints no line')

@@ -42,6 +42,8 @@ local function newSession()
     local directives, files = readManifest()
     world.addonName = FOLDER
     world.savedName = (directives.savedvariables or ""):match("[%w_]+")
+    world.directives = directives
+    world.files = files
 
     -- A fresh session: nothing of an earlier one survives. The addon
     -- table is gone, and so is every saved variable, until the game
@@ -53,6 +55,8 @@ local function newSession()
         end
     end
 
+    -- The game services first, then the addon files, so that a file
+    -- sees the fakes as it loads.
     for _, service in ipairs(dofile("tests/fake/order.lua")) do
         dofile("tests/fake/" .. service .. ".lua")(world)
     end
