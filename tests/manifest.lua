@@ -27,6 +27,7 @@ local FILES = {
     "ManaReader.lua",
     "ManaMonitor.lua",
     "DeathMonitor.lua",
+    "ResMonitor.lua",
     "Announcer.lua",
 }
 
