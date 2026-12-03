@@ -58,6 +58,13 @@ local STATUS_ROW = 18 + STATUS_LINES * 16 + 6
 local CHECK_X = 0
 local TEXT_X = 36
 local NOTE_Y = -18
+local SLIDER_Y = -64
+local SLIDER_WIDTH = 200
+local SLIDER_HEIGHT = 16
+
+-- The atlas of the thumb of the client's own sliders. The slider is
+-- built by hand, without a Blizzard template, and takes the same thumb.
+local THUMB = "Minimal_SliderBar_Button"
 
 -- The page, the category its registration answered, and whether the
 -- category is under AddOns.
@@ -71,6 +78,11 @@ local rows = {}
 
 -- The check boxes of the page, by setting.
 local checks = {}
+
+-- The sliders of the page, by setting: the slider, the text of its
+-- value, and a flag that keeps the slider quiet while the page puts it
+-- on a value.
+local sliders = {}
 
 -- Makes a frame of a widget type on the first template the build has,
 -- through protected calls: a template the build lacks makes CreateFrame
@@ -105,24 +117,27 @@ local function layout()
 end
 
 -- A line of text on a frame, in a font of the client, one line high.
--- A line bound to the right edge of its frame cannot run past the row.
+-- With a place, the line sits there, and a line bound to the right
+-- edge of its frame cannot run past the row.
 local function text(parent, font, x, y, bound)
     local field = parent:CreateFontString(nil, "OVERLAY", nil)
     if type(font) == "table" then field:SetFontObject(font) end
     field:SetJustifyH("LEFT")
     field:SetWordWrap(false)
-    field:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+    if x ~= nil then field:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y) end
     if bound then field:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -TEXT_X, y) end
     return field
 end
 
 -- Makes one row of the page: a frame of a height, with its label in
--- the normal font and its note under it.
+-- the normal font and its note under it. The record keeps the frame,
+-- the height, and the label, for the controls that sit by the label.
 local function row(height, label, note)
     local frame = CreateFrame("Frame", nil, page)
     local record = { frame = frame, height = height }
     rows[#rows + 1] = record
-    text(frame, GameFontNormal, TEXT_X, 0, true):SetText(label)
+    record.label = text(frame, GameFontNormal, TEXT_X, 0, true)
+    record.label:SetText(label)
     text(frame, GameFontHighlight, TEXT_X, NOTE_Y, true):SetText(note)
     return record
 end
@@ -142,12 +157,56 @@ local function addCheck(record, setting)
     checks[setting] = frame
 end
 
+-- Shows a threshold on its slider and in its value text, in percent.
+-- The slider is quiet while the page sets it, so setting it writes
+-- nothing back.
+local function showThreshold(entry, value)
+    entry.quiet = true
+    entry.slider:SetValue(value)
+    entry.quiet = false
+    entry.value:SetText(value .. "%")
+end
+
+-- Puts a hand-built slider for a threshold on a row, under its note:
+-- a horizontal slider without a Blizzard template, with a grey track
+-- and the thumb of the client's own sliders. The value shows in
+-- percent next to the label. A drag writes through the setter, and the
+-- slider and the text take what the setter stored, so a wrong value
+-- falls back to the default of its setting.
+local function addSlider(record, setting, range)
+    local frame = create("Slider", record.frame)
+    if frame == nil then return end
+    frame:SetOrientation("HORIZONTAL")
+    frame:SetMinMaxValues(range.min, range.max)
+    frame:SetValueStep(range.step)
+    frame:SetObeyStepOnDrag(true)
+    frame:SetPoint("TOPLEFT", record.frame, "TOPLEFT", TEXT_X, SLIDER_Y)
+    frame:SetSize(SLIDER_WIDTH, SLIDER_HEIGHT)
+    local track = frame:CreateTexture(nil, "BACKGROUND")
+    track:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -6)
+    track:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 6)
+    track:SetColorTexture(0.3, 0.3, 0.3, 0.9)
+    frame:SetThumbTexture(THUMB)
+
+    local entry = { slider = frame, quiet = false }
+    entry.value = text(record.frame, GameFontHighlight)
+    entry.value:SetPoint("LEFT", record.label, "RIGHT", 8, 0)
+    frame:SetScript("OnValueChanged", function(_, value)
+        if entry.quiet then return end
+        showThreshold(entry, ns.SetSetting(setting, value))
+    end)
+    sliders[setting] = entry
+end
+
 -- Puts every control of the page on the saved value of its setting,
 -- read through the getter. The page is built on the saved table, and
 -- OnRefresh runs it again each time the options window shows the page.
 local function sync()
     for setting, frame in pairs(checks) do
         frame:SetChecked(ns.GetSetting(setting) == true)
+    end
+    for setting, entry in pairs(sliders) do
+        showThreshold(entry, ns.GetSetting(setting))
     end
 end
 
@@ -170,10 +229,12 @@ local function build()
         "Announce only in a dungeon or a raid. Open-world groups stay quiet."), "onlyInInstance")
     addCheck(row(CHECK_ROW, "Announce in arenas",
         "Arena lines pass only when this is on. A battleground never gets a line."), "announceInArenas")
-    addCheck(row(SLIDER_ROW, "Low mana", "The line goes out when your mana is at or below the threshold."),
-        "announceLowMana")
-    addCheck(row(SLIDER_ROW, "Out of mana", "The line goes out when your mana falls below the threshold."),
-        "announceOutOfMana")
+    local low = row(SLIDER_ROW, "Low mana", "The line goes out when your mana is at or below the threshold.")
+    addCheck(low, "announceLowMana")
+    addSlider(low, "lowManaThreshold", ns.LOW_MANA_THRESHOLD)
+    local oom = row(SLIDER_ROW, "Out of mana", "The line goes out when your mana falls below the threshold.")
+    addCheck(oom, "announceOutOfMana")
+    addSlider(oom, "oomThreshold", ns.OOM_THRESHOLD)
     addCheck(row(BOX_ROW, "Death", "The line goes out once each time you die."), "announceDeath")
     addCheck(row(BOX_ROW, "Resurrecting",
         "The line goes out when you start a resurrection on another player. %t becomes the player's name."),

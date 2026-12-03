@@ -349,3 +349,58 @@ assert(#rows() == #ROWS and table.concat(calls(game), ",") == "RegisterCanvasLay
     'a build without the check box type must still get the rows and the registration')
 assert(HealerOOMDB.enabled == false, 'a build without the check box type must leave the saved table alone')
 print('ok - a build that cannot make a check box loses the boxes and nothing else')
+
+-- The sliders. The two mana rows carry one: the low-mana threshold
+-- from 5 to 50 in steps of 5, and the out-of-mana threshold from 1 to
+-- 5. Each is a hand-built slider without a Blizzard template: a track,
+-- a thumb, and OnValueChanged. The value shows in percent next to the
+-- label. A drag writes through the setter, and the slider takes what
+-- the setter stored, so a wrong value falls back to the default.
+game = world({ lowManaThreshold = 30, oomThreshold = 3 })
+local lowRow, oomRow = rowByLabel("Low mana"), rowByLabel("Out of mana")
+local low, oom = control(lowRow, "Slider"), control(oomRow, "Slider")
+assert(low ~= nil and oom ~= nil, 'the two mana rows must carry a slider')
+assert(control(rowByLabel("Death"), "Slider") == nil and control(rowByLabel("Resurrecting"), "Slider") == nil,
+    'the death and the resurrecting row must carry no slider')
+assert(low.template == nil and oom.template == nil, 'a slider must not use a Blizzard template')
+assert(low.orientation == "HORIZONTAL" and low.min == 5 and low.max == 50 and low.step == 5 and low.obeyStep == true,
+    'the low-mana slider must run from 5 to 50 in steps of 5, not '
+        .. tostring(low.min) .. " to " .. tostring(low.max) .. " in steps of " .. tostring(low.step))
+assert(oom.orientation == "HORIZONTAL" and oom.min == 1 and oom.max == 5 and oom.step == 1 and oom.obeyStep == true,
+    'the out-of-mana slider must run from 1 to 5, not '
+        .. tostring(oom.min) .. " to " .. tostring(oom.max) .. " in steps of " .. tostring(oom.step))
+assert(low.thumb ~= nil and oom.thumb ~= nil, 'a hand-built slider must have a thumb')
+assert(low:GetValue() == 30 and oom:GetValue() == 3, 'the sliders must show the saved thresholds')
+assert(showsText(lowRow, "30%") and showsText(oomRow, "3%"), 'the thresholds must show in percent')
+drag(low, 35)
+assert(HealerOOMDB.lowManaThreshold == 35 and low:GetValue() == 35 and showsText(lowRow, "35%"),
+    'a drag of the low-mana slider to 35 must store 35 and show 35%')
+drag(oom, 1)
+assert(HealerOOMDB.oomThreshold == 1 and oom:GetValue() == 1 and showsText(oomRow, "1%"),
+    'a drag of the out-of-mana slider to 1 must store 1 and show 1%')
+drag(low, 27)
+assert(HealerOOMDB.lowManaThreshold == 25 and low:GetValue() == 25 and showsText(lowRow, "25%"),
+    '27 is off the steps: the default 25 must come back, on the slider and in the saved table')
+drag(oom, 2.5)
+assert(HealerOOMDB.oomThreshold == 5 and oom:GetValue() == 5 and showsText(oomRow, "5%"),
+    '2.5 is off the steps: the default 5 must come back, on the slider and in the saved table')
+-- A wrong saved value never reaches the page either.
+game = world({ lowManaThreshold = 100, oomThreshold = 0 })
+assert(control(rowByLabel("Low mana"), "Slider"):GetValue() == 25, 'a saved threshold out of range must show the default 25')
+assert(control(rowByLabel("Out of mana"), "Slider"):GetValue() == 5, 'a saved threshold of zero must show the default 5')
+print('ok - the sliders run over their ranges without a template, show the percent, and write through the setter')
+
+-- A threshold change applies at once. With the mana at 30 percent and
+-- the low-mana threshold at 25, no line comes. The player opens the
+-- page and drags the threshold to 35, and the line goes out on the
+-- next poll, without a reload.
+game = world(nil, function(w) w.mana.secret = false end)
+game.mana.current = 30000
+game:Advance(1)
+assert(#game.chat.sent == 0, 'at 30 percent and a threshold of 25, no line may come')
+game:ShowPage(page())
+drag(control(rowByLabel("Low mana"), "Slider"), 35)
+game:Advance(0.5)
+assert(#game.chat.sent == 1 and game.chat.sent[1].text == "Healer is low mana." and game.chat.sent[1].at == 1.5,
+    'the new threshold must apply on the next poll: the line must go out at 1.5')
+print('ok - a threshold change takes effect on the next poll, without a reload')
