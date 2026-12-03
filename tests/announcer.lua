@@ -11,6 +11,9 @@
 
 local ADDON = dofile('tests/addon.lua')
 
+-- Every session of the suite, for the sweep at the end.
+local SESSIONS = {}
+
 -- A healer in a party of five in the open world, logged in at time zero.
 -- The poll ticks at every half second from then.
 local function world(saved, setup)
@@ -18,6 +21,7 @@ local function world(saved, setup)
     game.player.role = "HEALER"
     game.group:SetParty(5)
     game:Login(saved)
+    SESSIONS[#SESSIONS + 1] = game
     return game
 end
 
@@ -46,3 +50,138 @@ assert(sent[1].text == "Healer has died." and sent[1].type == "PARTY" and sent[1
 assert(sent[1].at == 0.5 and sent[1].n == 1, 'the line must go out on the first poll after the request')
 assert(#game.printed == 0, 'the Announcer must print nothing')
 print('ok - a request goes out on the next poll, to the Party channel, and nothing is printed')
+
+-- Routing. The channel of the settings picks the chat type. Raid sends
+-- with RAID and no target. A custom channel sends with CHANNEL and the
+-- channel name as the target. Party reaches the subgroup of a raid, so
+-- it stays PARTY in a raid.
+local game = world({ channel = "RAID", groupType = "RAID" })
+game.group:SetRaid(8)
+raise("DEATH", "Healer has died.")
+game:Advance(0.5)
+assert(game.chat.sent[1].type == "RAID" and game.chat.sent[1].target == nil,
+    'the Raid channel must send with the chat type RAID and no target')
+
+game = world({ channel = "CUSTOM", customChannel = "healercd" })
+game.chat:Join("healercd")
+raise("DEATH", "Healer has died.")
+game:Advance(0.5)
+assert(game.chat.sent[1].type == "CHANNEL" and game.chat.sent[1].target == "healercd",
+    'a custom channel must send with the chat type CHANNEL and the channel name as the target')
+
+game = world({ groupType = "RAID" })
+game.group:SetRaid(8)
+raise("DEATH", "Healer has died.")
+game:Advance(0.5)
+assert(game.chat.sent[1].type == "PARTY", 'the Party channel must stay PARTY in a raid, where it reaches the subgroup')
+print('ok - the channel routes the line to Party, to Raid, or to the custom channel by name')
+
+-- Say is never used. The client defaults a missing chat type to Say, and
+-- the specification offers no Say channel: a saved Say falls back to
+-- Party, and no line of this suite goes anywhere but the three channels.
+game = world({ channel = "SAY" })
+raise("DEATH", "Healer has died.")
+game:Advance(0.5)
+assert(game.chat.sent[1].type == "PARTY", 'a saved Say channel must fall back to Party, and never to Say')
+print('ok - Say is never used: a saved Say falls back to Party')
+
+-- At least three seconds between any two lines. A line raised right after
+-- a send waits for its turn. The polls at 1.0, 1.5, 2.0, 2.5, and 3.0
+-- come too early for it; the poll at 3.5 is the first that may send.
+local game = world()
+raise("DEATH", "Healer has died.")
+game:Advance(0.5)
+raise("OUT_OF_MANA", "Healer is OOM.")
+game:Advance(3.0)
+local sent = game.chat.sent
+assert(#sent == 2, 'the second line must wait and then go out: two lines, not ' .. #sent)
+assert(sent[1].text == "Healer has died." and sent[1].at == 0.5, 'the first line goes out at 0.5')
+assert(sent[2].text == "Healer is OOM." and sent[2].at == 3.5,
+    'the second line must go out three seconds after the first, at 3.5, not at ' .. tostring(sent[2].at))
+print('ok - at least three seconds pass between any two lines')
+
+-- A waiting line is dropped when it waited longer than three seconds.
+-- Two lines are raised together: the death line goes first, the low mana
+-- line waits behind it, and on the poll at 3.5 it has waited 3.5 seconds.
+-- It is dropped, and it never comes.
+game = world()
+raise("LOW_MANA", "Healer is low mana.")
+raise("DEATH", "Healer has died.")
+game:Advance(10)
+sent = game.chat.sent
+assert(#sent == 1 and sent[1].text == "Healer has died.", 'a line that waited longer than three seconds must never go out')
+local dropped = lastDrop()
+assert(dropped ~= nil and dropped.kind == "LOW_MANA" and dropped.reason == "it waited longer than three seconds",
+    'the drop of the old line must be recorded with its reason')
+assert(dropped.at == 3.5, 'the old line must be dropped on the first poll after its three seconds, at 3.5')
+print('ok - a waiting line is dropped when it waited longer than three seconds')
+
+-- A waiting line is dropped when it is no longer true. The line is
+-- checked on every poll, and again right before it would go out.
+game = world()
+raise("DEATH", "Healer has died.")
+game:Advance(0.5)
+local oom = true
+raise("OUT_OF_MANA", "Healer is OOM.", function() return oom end)
+game:Advance(0.5)
+assert(#game.chat.sent == 1, 'the second line waits for its turn on the poll at 1.0')
+oom = false
+game:Advance(10)
+assert(#game.chat.sent == 1, 'a line that is no longer true must not go out')
+dropped = lastDrop()
+assert(dropped.kind == "OUT_OF_MANA" and dropped.reason == "it is no longer true" and dropped.at == 1.5,
+    'the line must be dropped on the first poll after it stopped being true, at 1.5')
+local game = world()
+raise("RESURRECT", "Resurrecting %t.", function() return false end)
+game:Advance(10)
+assert(#game.chat.sent == 0, 'a line that is not true on the first poll must not go out')
+assert(lastDrop().reason == "it is no longer true" and lastDrop().at == 0.5,
+    'the line must be dropped on the first poll, with its reason')
+print('ok - a waiting line is dropped when it is no longer true')
+
+-- Priority when several lines wait: death first, then out of mana, then
+-- resurrecting, then low mana. Each row is one pair, written with the
+-- lower priority first so that the order of raising decides nothing.
+-- Both lines of a pair wait for the same turn, at 3.5. The one with the
+-- higher priority goes out, and the other is too old on the next poll.
+local TEXT = {
+    DEATH = "Healer has died.",
+    OUT_OF_MANA = "Healer is OOM.",
+    RESURRECT = "Resurrecting %t.",
+    LOW_MANA = "Healer is low mana.",
+}
+local PAIRS = {
+    { "LOW_MANA", "OUT_OF_MANA", "OUT_OF_MANA" },
+    { "RESURRECT", "OUT_OF_MANA", "OUT_OF_MANA" },
+    { "LOW_MANA", "RESURRECT", "RESURRECT" },
+    { "OUT_OF_MANA", "DEATH", "DEATH" },
+    { "RESURRECT", "DEATH", "DEATH" },
+    { "LOW_MANA", "DEATH", "DEATH" },
+}
+for _, pair in ipairs(PAIRS) do
+    local game = world()
+    raise("DEATH", TEXT.DEATH)
+    game:Advance(0.5)
+    raise(pair[1], TEXT[pair[1]])
+    raise(pair[2], TEXT[pair[2]])
+    game:Advance(3.0)
+    local sent = game.chat.sent
+    assert(#sent == 2 and sent[2].text == TEXT[pair[3]] and sent[2].at == 3.5,
+        'between ' .. pair[1] .. ' and ' .. pair[2] .. ', the ' .. pair[3] .. ' line must go out first, at 3.5')
+    game:Advance(0.5)
+    assert(#game.chat.sent == 2 and lastDrop().reason == "it waited longer than three seconds",
+        'the other line of the pair must then be dropped as too old')
+end
+print('ok - the priority is death, then out of mana, then resurrecting, then low mana')
+
+-- The sweep over every session of the suite: no line went to Say or to
+-- any chat type but the three channels, and no addon message went out.
+for index, session in ipairs(SESSIONS) do
+    for _, line in ipairs(session.chat.sent) do
+        assert(line.type == "PARTY" or line.type == "RAID" or line.type == "CHANNEL",
+            'session ' .. index .. ': a line went to ' .. tostring(line.type) .. ', which is not a channel of the addon')
+        assert(line.text ~= "" and line.text ~= nil, 'session ' .. index .. ': an empty line went out')
+    end
+    assert(#session.chat.addonSent == 0, 'session ' .. index .. ': the addon must never send addon messages')
+end
+print('ok - no line of the suite went to Say or to any other chat type, and no addon message went out')
