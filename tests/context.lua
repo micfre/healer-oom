@@ -100,6 +100,30 @@ result = answer()
 assert(result.allowed == true, 'an instance group of five with no home group passes the group gate')
 print('ok - gate 2: a player on their own fails, and an instance group passes')
 
+-- A build that does not answer the group question fails gate 2, and the
+-- reason says so.
+local silent = world(nil, function(w) w:RemoveApi("IsInGroup") end)
+local result = answer()
+assert(result.gates[2].ok == false and result.firstFailing == 2
+    and result.reason == "the game does not say whether you are in a group",
+    'a missing IsInGroup must fail gate 2, and the reason must say so')
+print('ok - gate 2: a missing group API fails the gate with a reason')
+
+-- A build that does not answer the raid question fails gate 3, and a
+-- build that does not count the members fails it for Full Party. The
+-- reasons say so.
+local mute = world(nil, function(w) w:RemoveApi("IsInRaid") end)
+local result = answer()
+assert(result.gates[3].ok == false and result.firstFailing == 3
+    and result.reason == "the game does not say whether you are in a raid",
+    'a missing IsInRaid must fail gate 3, and the reason must say so')
+mute = world({ groupType = "FULL_PARTY" }, function(w) w:RemoveApi("GetNumGroupMembers") end)
+result = answer()
+assert(result.gates[3].ok == false and result.firstFailing == 3
+    and result.reason == "the game does not say how many members the group has",
+    'a missing GetNumGroupMembers must fail gate 3 for Full Party, and the reason must say so')
+print('ok - gate 3: a missing raid or member API fails the gate with a reason')
+
 -- Gate 3: the group matches the group type, and the match is exact.
 -- Party is a party that is not a raid, of any size. Full Party is a
 -- party that is not a raid with exactly five members, pets not counted.

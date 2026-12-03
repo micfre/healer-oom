@@ -29,8 +29,8 @@
 -- instance group when there is one, so a dungeon-finder group works, and
 -- gate 5 handles arenas and battlegrounds. And every game function is
 -- reached through a type check and a protected call: an answer that does
--- not come, or that is not of the asked type, fails the gate with a
--- reason that says so. The addon never guesses.
+-- not come, or that is not of the asked type, fails the gate, and the
+-- reason says that the game did not answer. The addon never guesses.
 
 local _, ns = ...
 
@@ -61,7 +61,8 @@ local role, roleRead = nil, false
 
 local function readRole()
     local value = ask(UnitGroupRolesAssigned, "player")
-    role = type(value) == "string" and value or nil
+    role = nil
+    if type(value) == "string" then role = value end
     roleRead = true
 end
 
@@ -84,8 +85,10 @@ end
 
 -- Gate 2. The player is in a group.
 local function gateGroup()
-    if ask(IsInGroup) ~= true then return false, "you are not in a group" end
-    return true
+    local inGroup = ask(IsInGroup)
+    if inGroup == true then return true end
+    if inGroup == false then return false, "you are not in a group" end
+    return false, "the game does not say whether you are in a group"
 end
 
 local GROUP_TYPE_NAMES = { PARTY = "Party", FULL_PARTY = "Full Party", RAID = "Raid" }
@@ -96,17 +99,25 @@ local GROUP_TYPE_NAMES = { PARTY = "Party", FULL_PARTY = "Full Party", RAID = "R
 -- GetNumGroupMembers counts players.
 local function gateGroupType(_, facts)
     local groupType = ns.GetSetting("groupType")
-    local inRaid = ask(IsInRaid) == true
+    local raid = ask(IsInRaid)
+    if type(raid) ~= "boolean" then
+        return false, "the game does not say whether you are in a raid"
+    end
     if groupType == "RAID" then
-        if not inRaid then
+        if not raid then
             return false, "the group type is Raid, and you are not in a raid"
         end
     else
-        if inRaid then
+        if raid then
             return false, "the group type is " .. GROUP_TYPE_NAMES[groupType] .. ", and you are in a raid"
         end
-        if groupType == "FULL_PARTY" and facts.groupSize ~= 5 then
-            return false, "the group type is Full Party, and the group does not have five members"
+        if groupType == "FULL_PARTY" then
+            if type(facts.groupSize) ~= "number" then
+                return false, "the game does not say how many members the group has"
+            end
+            if facts.groupSize ~= 5 then
+                return false, "the group type is Full Party, and the group does not have five members"
+            end
         end
     end
     return true
@@ -181,6 +192,38 @@ local function instanceFacts(facts)
     facts.inArena = arenaByType or pvpSays("IsArena")
 end
 
+-- The channel of the settings, and whether it can be used now. Party
+-- needs a group, and reaches the subgroup in a raid. Raid needs a raid.
+-- Custom needs membership in the named channel. The answer carries the
+-- reason when the channel cannot be used, also when the game does not
+-- answer the question.
+function Context.ChannelAvailable()
+    local channel = ns.GetSetting("channel")
+    if channel == "RAID" then
+        local raid = ask(IsInRaid)
+        if raid ~= true then
+            if raid == false then return false, "the Raid channel is not available: you are not in a raid" end
+            return false, "the Raid channel is not available: the game does not say whether you are in a raid"
+        end
+    elseif channel == "CUSTOM" then
+        local name = ns.GetSetting("customChannel")
+        if name == "" then
+            return false, "the custom channel is not available: it has no name"
+        end
+        local id = ask(GetChannelName, name)
+        if type(id) ~= "number" or id <= 0 then
+            return false, "the custom channel is not available: you are not in the channel " .. name
+        end
+    else
+        local inGroup = ask(IsInGroup)
+        if inGroup ~= true then
+            if inGroup == false then return false, "the Party channel is not available: you are not in a group" end
+            return false, "the Party channel is not available: the game does not say whether you are in a group"
+        end
+    end
+    return true
+end
+
 -- Gate 8. The channel is available, and the game does not block addon
 -- chat: the chat lockdown is off, and the restriction state for chat is
 -- zero. A check that the client cannot make fails the gate, and the
@@ -234,33 +277,6 @@ local GATES = {
     { name = "channel", check = gateChannel },
     { name = "mana reader", check = gateManaReader },
 }
-
--- The channel of the settings, and whether it can be used now. Party
--- needs a group, and reaches the subgroup in a raid. Raid needs a raid.
--- Custom needs membership in the named channel. The answer carries the
--- reason when the channel cannot be used.
-function Context.ChannelAvailable()
-    local channel = ns.GetSetting("channel")
-    if channel == "RAID" then
-        if ask(IsInRaid) ~= true then
-            return false, "the Raid channel is not available: you are not in a raid"
-        end
-    elseif channel == "CUSTOM" then
-        local name = ns.GetSetting("customChannel")
-        if name == "" then
-            return false, "the custom channel is not available: it has no name"
-        end
-        local id = ask(GetChannelName, name)
-        if type(id) ~= "number" or id <= 0 then
-            return false, "the custom channel is not available: you are not in the channel " .. name
-        end
-    else
-        if ask(IsInGroup) ~= true then
-            return false, "the Party channel is not available: you are not in a group"
-        end
-    end
-    return true
-end
 
 -- The answer of Context for one announcement kind: a key of
 -- ns.ANNOUNCEMENTS. The answer is a table for the Announcer, the status
