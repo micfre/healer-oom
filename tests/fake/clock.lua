@@ -2,8 +2,9 @@
 -- The suite moves it: game:Advance(seconds) runs every timer and ticker
 -- that falls due, in order, and sets the clock to each due moment before
 -- the callback runs. C_Timer.NewTicker, C_Timer.NewTimer, and
--- C_Timer.After work the way the client documents them: a callback gets
--- no arguments, and a handle can be cancelled.
+-- C_Timer.After work the way the client documents them: the callback of
+-- a ticker and of a timer receives its own handle, a callback of After
+-- receives nothing, and a handle can cancel itself and be invoked.
 return function(world)
     local clock = { now = 0, epoch = 1761955200, pending = {}, sequence = 0 }
     world.clock = clock
@@ -16,7 +17,7 @@ return function(world)
         return clock.epoch + math.floor(clock.now)
     end
 
-    local function schedule(delay, callback, interval, iterations)
+    local function schedule(delay, callback, interval, iterations, withHandle)
         clock.sequence = clock.sequence + 1
         local entry = {
             start = clock.now,
@@ -29,8 +30,18 @@ return function(world)
         }
         clock.pending[#clock.pending + 1] = entry
         local handle = {}
+        entry.cancelled = false
+        entry.handle = withHandle and handle or nil
         function handle:Cancel()
             entry.callback = nil
+            entry.cancelled = true
+        end
+        -- A timer that fired is done, not cancelled.
+        function handle:IsCancelled()
+            return entry.cancelled
+        end
+        function handle:Invoke()
+            if entry.callback then entry.callback(handle) end
         end
         return handle
     end
@@ -41,15 +52,15 @@ return function(world)
         -- No iteration count, or zero, means that the ticker never stops.
         assert(type(interval) == "number" and interval > 0, "NewTicker needs an interval above zero")
         local left = (iterations or 0) > 0 and iterations or nil
-        return schedule(interval, callback, interval, left)
+        return schedule(interval, callback, interval, left, true)
     end
 
     function C_Timer.NewTimer(duration, callback)
-        return schedule(duration, callback, nil, 1)
+        return schedule(duration, callback, nil, 1, true)
     end
 
     function C_Timer.After(duration, callback)
-        schedule(duration, callback, nil, 1)
+        return schedule(duration, callback, nil, 1, false)
     end
 
     function world:Advance(seconds)
@@ -76,7 +87,7 @@ return function(world)
             else
                 next.callback = nil
             end
-            callback()
+            callback(next.handle)
         end
         clock.now = target
     end

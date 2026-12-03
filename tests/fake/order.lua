@@ -3,4 +3,6 @@
 -- fake goes here, in its place; the shared loader never changes.
 return {
     "clock",
+    "secret",
+    "unit",
 }

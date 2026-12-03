@@ -39,23 +39,23 @@ end
 
 local function newSession()
     local world = {}
-    for _, service in ipairs(dofile("tests/fake/order.lua")) do
-        dofile("tests/fake/" .. service .. ".lua")(world)
-    end
     local directives, files = readManifest()
+    world.addonName = FOLDER
+    world.savedName = (directives.savedvariables or ""):match("[%w_]+")
 
     -- A fresh session: nothing of an earlier one survives. The addon
     -- table is gone, and so is every saved variable, until the game
     -- hands them over again.
-    local addonName = FOLDER
-    _G[addonName] = nil
+    _G[world.addonName] = nil
     for _, directive in ipairs({ "savedvariables", "savedvariablespercharacter" }) do
         for name in (directives[directive] or ""):gmatch("[%w_]+") do
             _G[name] = nil
         end
     end
-    world.addonName = addonName
-    world.savedName = (directives.savedvariables or ""):match("[%w_]+")
+
+    for _, service in ipairs(dofile("tests/fake/order.lua")) do
+        dofile("tests/fake/" .. service .. ".lua")(world)
+    end
 
     local namespace = {}
     world.namespace = namespace
