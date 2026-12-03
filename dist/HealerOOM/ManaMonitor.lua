@@ -96,12 +96,16 @@ local function stillTrue(kind)
     return reader.AtLeast(percent) == false and reader.AboveZero() == true
 end
 
+-- Raises a line of a kind with the saved message of that announcement.
+local function messageOf(kind)
+    return ns.GetSetting(ns.ANNOUNCEMENTS[kind].message)
+end
+
 -- Raises the request of an episode. The Announcer calls back when the
 -- line went out, and that is the moment the episode is announced.
 local function raise(kind)
     local episode = episodes[kind]
-    local message = ns.GetSetting(ns.ANNOUNCEMENTS[kind].message)
-    ns.Announcer.Request(kind, message, function() return stillTrue(kind) end, function()
+    ns.Announcer.Request(kind, messageOf(kind), function() return stillTrue(kind) end, function()
         episode.announced = true
     end)
 end
@@ -125,7 +129,7 @@ local function poll()
     if reader.TakeFailedCast() then
         local check = { valid = true }
         castCheck = check
-        ns.Announcer.Request("OUT_OF_MANA", ns.GetSetting("oomMessage"), function() return check.valid end)
+        ns.Announcer.Request("OUT_OF_MANA", messageOf("OUT_OF_MANA"), function() return check.valid end)
         return
     end
 

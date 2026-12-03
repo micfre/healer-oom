@@ -8,9 +8,9 @@
 -- it asks the game yes-or-no questions, the predicates, and the rest of
 -- the addon works with the answers:
 --
---   AtLeast(percent)   is the mana at or above n percent? The percent
---                      is the floor of 100 times the mana over the
---                      maximum mana.
+--   AtLeast(percent)   is the mana at or above percent percent? The
+--                      percent is the floor of 100 times the mana over
+--                      the maximum mana.
 --   AboveZero()        is the mana above zero?
 --
 -- Each predicate answers true, false, or nil when the reader has no
