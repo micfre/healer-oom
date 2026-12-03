@@ -1,2 +1,24 @@
 # Local reference copies: all rights reserved, consulted for behaviour only.
 prior_art/
+
+# Local tooling and credentials
+/.agents/
+/.claude/skills
+/.codex/
+/.aws/
+.env
+.env.*
+!.env.example
+
+# Generated artifacts. The addon source itself is tracked under
+# dist/HealerOOM, so ignore only the other content of dist/.
+/dist/*
+!/dist/HealerOOM/
+/build/
+*.zip
+
+# Editor and operating-system files
+.DS_Store
+Thumbs.db
+*.swp
+*~

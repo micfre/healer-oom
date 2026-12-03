@@ -1,0 +1,596 @@
+-- The headless game simulation itself: the seam that every other suite
+-- relies on. The suite drives the simulation the way a later suite does,
+-- through its knobs and its recorders, and it asserts that the
+-- simulation behaves like the game: a secret raises, the clock fires
+-- timers in order, the event furnace delivers an event to the frames
+-- that asked for it, the chat recorder keeps every line, and a frame
+-- carries text, padding, and width. The addon is loaded in every
+-- session, but nothing here reads it: a failure in this suite is a
+-- failure of the simulation, not of the addon.
+
+local game = dofile('tests/addon.lua')()
+
+-- The clock. A session starts at GetTime() == 0. The suite moves time
+-- with game:Advance(seconds), and every timer and ticker fires at its
+-- own moment, in order, with the clock set to that moment.
+assert(GetTime() == 0, 'a session must start at GetTime() == 0')
+assert(type(time()) == 'number', 'time() must answer a number')
+print('ok - a session starts at GetTime() == 0')
+
+local ticks, fired = {}, {}
+C_Timer.NewTicker(0.5, function() ticks[#ticks + 1] = GetTime() end)
+C_Timer.NewTimer(3, function() fired[#fired + 1] = GetTime() end)
+game:Advance(2)
+assert(#ticks == 4, 'a half-second ticker must fire four times in two seconds, not ' .. #ticks)
+assert(ticks[1] == 0.5 and ticks[2] == 1 and ticks[3] == 1.5 and ticks[4] == 2,
+    'each tick must see GetTime() at its own due time')
+assert(#fired == 0, 'a three-second timer must not fire before three seconds')
+print('ok - a ticker fires at every interval, and the clock reads the due time')
+
+game:Advance(1)
+assert(#fired == 1 and fired[1] == 3, 'the timer must fire once, at its due time')
+game:Advance(1)
+assert(#fired == 1 and #ticks == 8, 'the timer must not fire again while the ticker keeps going')
+print('ok - a timer fires once at its due time; a ticker keeps going')
+
+-- game:Advance(0) runs what is due right now, so a zero-delay After
+-- fires on the next step and not before.
+local now = {}
+C_Timer.After(0, function() now[#now + 1] = GetTime() end)
+assert(#now == 0, 'a zero-delay callback must wait for the next step of the clock')
+game:Advance(0)
+assert(#now == 1 and now[1] == 4, 'a zero-delay callback must fire on the next step, at the current time')
+print('ok - a zero-delay callback fires on the next step of the clock')
+
+-- A cancelled handle never fires.
+local cancelled = 0
+local doomed = C_Timer.NewTimer(1, function() cancelled = cancelled + 1 end)
+doomed:Cancel()
+local doomedTicker = C_Timer.NewTicker(1, function() cancelled = cancelled + 1 end)
+doomedTicker:Cancel()
+game:Advance(10)
+assert(cancelled == 0, 'a cancelled timer and a cancelled ticker must not fire')
+print('ok - a cancelled timer and a cancelled ticker never fire')
+
+-- A ticker with an iteration count stops after that many ticks, and a
+-- timer made inside a callback runs in the same advance when it is due.
+local counted, inner = 0, {}
+C_Timer.NewTicker(1, function() counted = counted + 1 end, 3)
+C_Timer.NewTimer(0.5, function() C_Timer.NewTimer(0.25, function() inner[#inner + 1] = GetTime() end) end)
+game:Advance(10)
+assert(counted == 3, 'a ticker with three iterations must fire three times, not ' .. counted)
+assert(#inner == 1 and inner[1] == 14.75, 'a timer made inside a callback must fire at its own due time')
+print('ok - a ticker stops after its iterations; a timer made inside a callback fires when due')
+
+-- The callback of a ticker and of a timer receives its own handle, as
+-- the client does, so that addon code can cancel itself from inside.
+-- The handle answers IsCancelled, and Invoke runs the callback at once.
+local seen, handle
+handle = C_Timer.NewTicker(1, function(self) seen = self end)
+handle:Invoke()
+assert(seen == handle, 'a ticker callback must receive its own handle')
+assert(handle:IsCancelled() == false, 'a live handle must answer IsCancelled == false')
+handle:Cancel()
+assert(handle:IsCancelled() == true, 'a cancelled handle must answer IsCancelled == true')
+seen = nil
+handle:Invoke()
+assert(seen == nil, 'Invoke on a cancelled handle must do nothing')
+local timerHandle
+timerHandle = C_Timer.NewTimer(0.5, function(self) timerHandle = self end)
+game:Advance(1)
+assert(type(timerHandle) == "table" and timerHandle:IsCancelled() == false,
+    'a timer callback must receive its own handle, which stays a table after it fired')
+print('ok - a timer callback receives its handle, which can cancel and be invoked')
+
+-- Secret values. The Forever client hides some values from addon code.
+-- Addon code may store a secret and pass it on. Arithmetic on it, a
+-- comparison with it, and a look inside it raise at once. The suite
+-- makes a secret with game.secret:Wrap(value), and it alone can read the
+-- plain value behind it with game.secret:Plain(value).
+local secret = game.secret
+local mana = secret:Wrap(50)
+assert(issecretvalue(mana) == true, 'issecretvalue must answer true for a secret')
+assert(issecretvalue(50) == false and issecretvalue("50") == false,
+    'issecretvalue must answer false for a plain value')
+assert(type(mana) == "number", 'type() must answer the real type of a secret, as the client does')
+assert(canaccessvalue(mana) == false and canaccessvalue(50) == true,
+    'canaccessvalue must answer false for a secret and true for a plain value')
+assert(hasanysecretvalues(1, mana) == true and hasanysecretvalues(1, 2) == false,
+    'hasanysecretvalues must find a secret among its arguments')
+assert(secret:Plain(mana) == 50 and secret:Plain(50) == 50,
+    'game.secret:Plain must read the value behind a secret, and pass a plain value through')
+print('ok - a secret answers issecretvalue, keeps its real type, and holds its plain value for the suite')
+
+-- What addon code may do with a secret: store it, pass it on, and put
+-- it into text. The text that comes out is a secret as well.
+local stored = { mana }
+assert(rawequal(stored[1], mana), 'a secret may be stored as a table value')
+local function passAlong(value) return value end
+assert(rawequal(passAlong(mana), mana), 'a secret may be passed to a Lua function')
+assert(mana ~= nil, 'a secret may be compared with nil')
+local text = "Mana: " .. mana
+assert(issecretvalue(text) and secret:Plain(text) == "Mana: 50", 'concatenation with a secret must give a secret string')
+local shown = tostring(mana)
+assert(issecretvalue(shown) and secret:Plain(shown) == "50", 'tostring of a secret must give a secret string')
+local percent = string.format("%d%%", mana)
+assert(issecretvalue(percent) and secret:Plain(percent) == "50%", 'string.format with a secret must give a secret string')
+print('ok - a secret may be stored, passed on, and put into text, and the text stays secret')
+
+-- What addon code may not do with a secret. Each of these raises.
+local function raises(label, action)
+    local ok, err = pcall(action)
+    assert(not ok, label .. ' on a secret must raise')
+end
+raises("addition", function() return mana + 1 end)
+raises("addition on the left", function() return 1 + mana end)
+raises("subtraction", function() return mana - 1 end)
+raises("multiplication", function() return mana * 2 end)
+raises("division", function() return mana / 2 end)
+raises("modulo", function() return mana % 10 end)
+raises("power", function() return mana ^ 2 end)
+raises("negation", function() return -mana end)
+raises("a comparison with <", function() return mana < 60 end)
+raises("a comparison with >", function() return mana > 60 end)
+raises("a comparison with <=", function() return mana <= 60 end)
+raises("a comparison with >=", function() return mana >= 60 end)
+raises("a comparison with another secret", function() return mana == secret:Wrap(50) end)
+raises("a field access", function() return mana.value end)
+raises("a field assignment", function() mana.value = 1 end)
+raises("a call", function() return mana() end)
+raises("tonumber", function() return tonumber(mana) end)
+raises("pairs", function() for _ in pairs(mana) do end end)
+raises("ipairs", function() for _ in ipairs(mana) do end end)
+raises("next", function() return next(mana) end)
+raises("a numeric for loop up to a secret", function() for _ = 1, mana do end end)
+raises("math.floor", function() return math.floor(mana) end)
+print('ok - arithmetic, comparison, a look inside, a call, and a loop on a secret raise')
+
+-- The client lets addon code test a non-boolean secret for nil, so the
+-- simulation keeps that path quiet.
+assert(mana ~= nil and mana, 'a secret that is not a boolean may be tested for nil')
+print('ok - a non-boolean secret may be tested for nil')
+
+-- A secret string works the same way, for a name that the game hides.
+local name = secret:Wrap("Tank")
+assert(type(name) == "string" and issecretvalue(name), 'a secret string keeps its type')
+assert(secret:Plain("Resurrecting " .. name .. ".") == "Resurrecting Tank.",
+    'a secret string may be put into text')
+raises("a comparison of two secret strings", function() return name == secret:Wrap("Tank") end)
+print('ok - a secret string behaves like a secret number')
+
+-- The player's mana is the secret the addon deals with. On Forever,
+-- UnitPower hands the mana out as a secret, even out of combat, while
+-- UnitPowerMax for the player is normally plain. Two knobs turn that:
+-- game.mana.secret for the mana, game.mana.maxSecret for the maximum.
+-- A realm that shows the numbers is game.mana.secret = false.
+game.mana.current, game.mana.max = 5000, 10000
+local power, maximum = UnitPower("player", 0), UnitPowerMax("player", 0)
+assert(issecretvalue(power) and not issecretvalue(maximum),
+    'the mana must be secret by default, and the maximum plain for the player')
+assert(secret:Plain(power) == 5000 and maximum == 10000, 'the values must hold the knob values')
+raises("arithmetic on the secret mana", function() return power / maximum end)
+local percent = UnitPowerPercent("player", 0)
+assert(issecretvalue(percent), 'the mana percent must be secret when the mana is secret')
+assert(math.abs(secret:Plain(percent) - 50) < 1e-9, 'the percent must be the mana over the maximum, in percent')
+game.mana.maxSecret = true
+assert(issecretvalue(UnitPowerMax("player", 0)), 'the maxSecret knob must hide the maximum as well')
+game.mana.secret, game.mana.maxSecret = false, false
+local plainPower, plainMaximum = UnitPower("player", 0), UnitPowerMax("player", 0)
+assert(plainPower == 5000 and plainMaximum == 10000, 'the knob must make the mana plain')
+assert(plainPower / plainMaximum == 0.5, 'plain mana may be used in arithmetic')
+assert(UnitPowerPercent("player", 0) == 50, 'the percent must be plain when the mana is plain')
+assert(UnitHasPowerType("player", 0) == true, 'the player has mana by default')
+game.mana.hasMana = false
+assert(UnitHasPowerType("player", 0) == false, 'the hasMana knob must answer for a class without mana')
+print('ok - the mana is secret by default, the maximum plain, and the knobs turn both')
+
+-- The two table tests of the secret system answer for plain tables and
+-- for tables that hold secrets.
+assert(issecrettable({}) == false and canaccesstable({}) == true,
+    'a plain table is not a secret table, and addon code may access it')
+assert(issecrettable({ secret:Wrap(1) }) == false,
+    'a table that holds a secret is still a plain table')
+print('ok - issecrettable and canaccesstable answer for plain tables')
+
+-- Frames. CreateFrame gives a frame of the asked type. A named frame is
+-- a global, as in the client. A new frame starts shown, as in the
+-- client, so a suite hides what should start hidden.
+local probe = CreateFrame("Frame", "HealerOOMProbe", UIParent)
+assert(probe.type == "Frame" and probe.name == "HealerOOMProbe" and probe.parent == UIParent,
+    'a frame must keep its type, its name, and its parent')
+assert(HealerOOMProbe == probe, 'a named frame must be a global')
+assert(probe:IsShown() == true, 'a new frame must start shown')
+probe:Hide()
+assert(probe:IsShown() == false, 'Hide must hide a frame')
+probe:SetShown(true)
+assert(probe:IsShown() == true and probe:IsVisible() == true, 'SetShown must show a frame')
+print('ok - CreateFrame makes a shown, named frame that is a global')
+
+-- A protected tooltip is a GameTooltip with the SecureFrameTemplate. Its
+-- IsProtected answers true, which the curve probe requires.
+local tip = CreateFrame("GameTooltip", "HealerOOMProbeTip", UIParent, "SecureFrameTemplate")
+assert(tip.type == "GameTooltip" and tip.template == "SecureFrameTemplate",
+    'the frame must keep the GameTooltip type and the secure template')
+assert(tip:IsProtected() == true, 'a frame on the SecureFrameTemplate must be protected')
+assert(probe:IsProtected() == false, 'a plain frame is not protected')
+tip:SetAlpha(0)
+assert(tip:GetAlpha() == 0, 'SetAlpha must be read back by GetAlpha')
+print('ok - a GameTooltip on SecureFrameTemplate is protected and takes an alpha')
+
+-- Font strings hold text. SetText takes a secret, and from then on the
+-- client refuses GetText to addon code: the text aspect is secret.
+local left = tip:CreateFontString(nil, "OVERLAY", "GameTooltipText")
+assert(left.type == "FontString" and left.parent == tip, 'a font string belongs to its frame')
+left:SetText("50")
+assert(left:GetText() == "50", 'GetText must read back plain text')
+tip:AddFontStrings(left, nil)
+assert(tip.fontStrings[1] == left, 'AddFontStrings must register the font strings of the tooltip')
+local function raises(label, action)
+    local ok = pcall(action)
+    assert(not ok, label .. ' must raise')
+end
+left:SetText(game.secret:Wrap(50))
+raises("GetText on secret text", function() return left:GetText() end)
+assert(tip:HasSecretValues() == true, 'a frame that took a secret has secret values')
+tip:SetToDefaults()
+assert(tip:HasSecretValues() == false, 'SetToDefaults must clear the secret values')
+print('ok - a font string takes a secret, and GetText is refused from then on')
+
+-- The padding of a GameTooltip is right, bottom, left, top, in that
+-- order, in SetPadding and in GetPadding.
+tip:SetPadding(1, 2, 3, 4)
+local right, bottom, left_, top = tip:GetPadding()
+assert(right == 1 and bottom == 2 and left_ == 3 and top == 4,
+    'GetPadding must answer right, bottom, left, top')
+tip:SetMinimumWidth(50)
+assert(tip:GetMinimumWidth() == 50, 'GetMinimumWidth must read back SetMinimumWidth')
+print('ok - the padding of a GameTooltip is right, bottom, left, top')
+
+-- The width. A frame that got SetWidth answers that width. Otherwise the
+-- layout engine of the simulation computes it: the text of the font
+-- strings at game.layout.charWidth a character, plus the left and the
+-- right padding. A hidden frame has no layout and answers zero. A
+-- switch, game.layout.secret, makes the computed widths secret, the way
+-- the client can. A suite may replace game.layout.Width wholesale.
+tip:Show()
+game.layout.charWidth = 7
+left:SetText("50")
+assert(tip:GetWidth() == 18, 'the width must be the text (14) plus the left and right padding (4), not ' .. tostring(tip:GetWidth()))
+tip:Hide()
+assert(tip:GetWidth() == 0, 'a hidden frame has no layout: its width is zero')
+tip:Show()
+tip:SetWidth(100)
+assert(tip:GetWidth() == 100, 'SetWidth must win over the computed width')
+tip.width = nil
+local own = game.layout.Width
+game.layout.Width = function() return 42 end
+assert(tip:GetWidth() == 42, 'a replaced game.layout.Width must be used')
+game.layout.Width = own
+game.layout.secret = true
+local width = tip:GetWidth()
+assert(issecretvalue(width) and game.secret:Plain(width) == 18,
+    'the secret switch must make the width a secret that holds the computed width')
+game.layout.secret = false
+assert(tip:GetWidth() == 18, 'without the switch the width is a plain number')
+print('ok - GetWidth answers SetWidth, else the layout engine; hidden is zero; a switch makes it secret')
+
+-- The printer. What the addon prints is what the player reads in the
+-- chat frame, whichever of the two paths the addon takes: print, or
+-- DEFAULT_CHAT_FRAME:AddMessage. Each line is recorded with its time.
+print("Healer OOM:", 42)
+DEFAULT_CHAT_FRAME:AddMessage("Healer OOM: status")
+assert(#game.printed == 2, 'the printer must record both paths, not ' .. #game.printed)
+assert(game.printed[1].text == "Healer OOM:\t42" and game.printed[1].via == "print",
+    'print joins its arguments with a tab, as in the client')
+assert(game.printed[2].text == "Healer OOM: status" and game.printed[2].via == "chat frame",
+    'AddMessage records the text of the line')
+assert(game.printed[2].at == GetTime(), 'a printed line carries the time it was printed')
+assert(table.concat(game:Printed(), "|") == "Healer OOM:\t42|Healer OOM: status",
+    'game:Printed() must give the printed texts in order')
+print('ok - the printer records print and DEFAULT_CHAT_FRAME:AddMessage, with their time')
+
+-- The event furnace. A frame registers for a game event, and game:Fire
+-- delivers the event to the frames that asked for it, in creation
+-- order, with the frame and the payload. A frame that did not register
+-- hears nothing.
+local first, second, third = CreateFrame("Frame"), CreateFrame("Frame"), CreateFrame("Frame")
+local heard = {}
+local function listener(label)
+    return function(self, event, ...)
+        heard[#heard + 1] = label .. ":" .. event .. ":" .. table.concat({ ... }, ",")
+    end
+end
+first:RegisterEvent("PLAYER_DEAD")
+second:RegisterEvent("PLAYER_DEAD")
+second:RegisterEvent("PLAYER_ALIVE")
+first:SetScript("OnEvent", listener("first"))
+second:SetScript("OnEvent", listener("second"))
+third:SetScript("OnEvent", listener("third"))
+assert(game:Listens("PLAYER_DEAD") == true, 'an event that a frame registered is listened for')
+assert(game:Listens("PLAYER_UNGHOST") == false, 'an event that no frame registered is not listened for')
+assert(first:IsEventRegistered("PLAYER_DEAD") == true and first:IsEventRegistered("PLAYER_ALIVE") == false,
+    'IsEventRegistered must answer per event')
+game:Fire("PLAYER_DEAD")
+assert(table.concat(heard, "|") == "first:PLAYER_DEAD:|second:PLAYER_DEAD:",
+    'Fire must reach the frames that registered, in creation order, with frame and event')
+heard = {}
+game:Fire("PLAYER_ALIVE", "extra")
+assert(table.concat(heard, "|") == "second:PLAYER_ALIVE:extra",
+    'Fire must pass the payload on, and only to the frames that registered')
+second:UnregisterEvent("PLAYER_DEAD")
+heard = {}
+game:Fire("PLAYER_DEAD")
+assert(table.concat(heard, "|") == "first:PLAYER_DEAD:", 'UnregisterEvent must stop the delivery')
+first:UnregisterAllEvents()
+assert(game:Listens("PLAYER_DEAD") == false, 'UnregisterAllEvents must remove every registration')
+print('ok - the furnace delivers an event to the frames that registered, in order, with the payload')
+
+-- Unit events. RegisterUnitEvent limits the delivery to the units it
+-- names; RegisterEvent hears every unit.
+local caster = CreateFrame("Frame")
+heard = {}
+caster:SetScript("OnEvent", function(self, event, unit, cast) heard[#heard + 1] = unit end)
+caster:RegisterUnitEvent("UNIT_SPELLCAST_START", "player", "target")
+game:Fire("UNIT_SPELLCAST_START", "player", "cast-1")
+game:Fire("UNIT_SPELLCAST_START", "party1", "cast-2")
+game:Fire("UNIT_SPELLCAST_START", "target", "cast-3")
+assert(table.concat(heard, ",") == "player,target", 'a unit event must reach the frame only for its units')
+assert(game:UnitListens("UNIT_SPELLCAST_START", "target") == true
+    and game:UnitListens("UNIT_SPELLCAST_START", "party1") == false,
+    'UnitListens must answer per unit')
+caster:RegisterEvent("UNIT_SPELLCAST_STOP")
+heard = {}
+game:Fire("UNIT_SPELLCAST_STOP", "party1")
+assert(#heard == 1, 'RegisterEvent must hear a unit event for every unit')
+print('ok - a unit event reaches a frame only for the units it registered')
+
+-- Some events do not exist on a given build of the client, and the
+-- client raises when addon code registers one. game:RemoveEvent makes
+-- a registration raise, so a suite can prove that the addon registers
+-- through a protected call.
+game:RemoveEvent("SOME_EVENT_OF_ANOTHER_BUILD")
+local ok = pcall(caster.RegisterEvent, caster, "SOME_EVENT_OF_ANOTHER_BUILD")
+assert(ok == false, 'the registration of an absent event must raise')
+assert(game:Listens("SOME_EVENT_OF_ANOTHER_BUILD") == false, 'an absent event is not registered')
+game:RestoreEvent("SOME_EVENT_OF_ANOTHER_BUILD")
+assert(pcall(caster.RegisterEvent, caster, "SOME_EVENT_OF_ANOTHER_BUILD") == true,
+    'a restored event registers again')
+-- An error in a handler must reach the suite, not vanish.
+local broken = CreateFrame("Frame")
+broken:RegisterEvent("PLAYER_ALIVE")
+broken:SetScript("OnEvent", function() error("a broken handler") end)
+local failed, err = pcall(function() game:Fire("PLAYER_ALIVE") end)
+assert(failed == false and err:find("a broken handler", 1, true), 'an error in a handler must surface')
+print('ok - an absent event raises on registration; an error in a handler surfaces')
+
+-- The login. game:Login(saved) does what the client does around login:
+-- it hands the saved table over, fires ADDON_LOADED for this addon with
+-- its name, and then fires PLAYER_LOGIN.
+local order = {}
+local login = CreateFrame("Frame")
+login:RegisterEvent("ADDON_LOADED")
+login:RegisterEvent("PLAYER_LOGIN")
+login:SetScript("OnEvent", function(_, event, name) order[#order + 1] = event .. ":" .. tostring(name) end)
+local saved = { enabled = false }
+game:Login(saved)
+assert(HealerOOMDB == saved, 'Login must hand the saved table over as the saved variable')
+assert(table.concat(order, "|") == "ADDON_LOADED:HealerOOM|PLAYER_LOGIN:nil",
+    'Login must fire ADDON_LOADED for this addon, then PLAYER_LOGIN')
+game:Fire("ADDON_LOADED", "AnotherAddon", false)
+assert(order[3] == "ADDON_LOADED:AnotherAddon", 'an ADDON_LOADED for another addon carries that name')
+print('ok - Login hands the saved table over and fires ADDON_LOADED, then PLAYER_LOGIN')
+
+
+-- The chat recorder. C_ChatInfo.SendChatMessage is the one way to send
+-- a line to the group. The recorder keeps every line with its text, its
+-- chat type, its target, its order, and its time. The call returns
+-- nothing, and a missing chat type means SAY, as in the client.
+C_ChatInfo.SendChatMessage("Healer has died.", "PARTY")
+C_ChatInfo.SendChatMessage("Healer is OOM.", "CHANNEL", nil, "healercd")
+assert(select("#", C_ChatInfo.SendChatMessage("Healer is low mana.", "RAID")) == 0,
+    'SendChatMessage returns nothing, so a suite cannot learn a refusal from a return value')
+C_ChatInfo.SendChatMessage("no type")
+local sent = game.chat.sent
+assert(#sent == 4, 'the recorder must keep every send, not ' .. #sent)
+assert(sent[1].text == "Healer has died." and sent[1].type == "PARTY" and sent[1].target == nil and sent[1].n == 1,
+    'a line keeps its text, its chat type, its target, and its order')
+assert(sent[2].type == "CHANNEL" and sent[2].target == "healercd" and sent[2].n == 2,
+    'a custom-channel line keeps the channel name as its target')
+assert(sent[3].at == GetTime() and sent[3].n == 3, 'a line keeps the time of its send')
+assert(sent[4].type == "SAY", 'a send without a chat type goes to SAY, as in the client')
+assert(table.concat(game:SentTexts(), "|") == "Healer has died.|Healer is OOM.|Healer is low mana.|no type",
+    'game:SentTexts() must give the texts in order')
+print('ok - the chat recorder keeps text, chat type, target, order, and time of every send')
+
+-- The lockdown flag and the chat restriction state are answers, not
+-- enforcement: the addon must drop its line itself, and the recorder
+-- shows whether it did.
+game.chat.lockdown = true
+assert(C_ChatInfo.InChatMessagingLockdown() == true, 'the lockdown knob must answer InChatMessagingLockdown')
+local before = #game.chat.sent
+C_ChatInfo.SendChatMessage("under lockdown", "PARTY")
+assert(#game.chat.sent == before + 1, 'the fake does not enforce the lockdown; the addon must')
+game.chat.lockdown = false
+assert(C_ChatInfo.InChatMessagingLockdown() == false, 'the lockdown knob must answer false again')
+game.chat.restriction = Enum.AddOnRestrictionState.Active
+assert(C_RestrictedActions.GetAddOnRestrictionState(Enum.AddOnRestrictionType.Chat) == 2,
+    'the restriction knob must answer for the chat restriction type')
+assert(C_RestrictedActions.GetAddOnRestrictionState(Enum.AddOnRestrictionType.Combat) == 0,
+    'the restriction knob is about chat only; other types answer Inactive')
+assert(C_RestrictedActions.IsAddOnRestrictionActive(Enum.AddOnRestrictionType.Chat) == true,
+    'IsAddOnRestrictionActive must answer true for an active restriction')
+assert(Enum.AddOnRestrictionType.Chat == 5 and Enum.AddOnRestrictionState.Inactive == 0
+    and Enum.AddOnRestrictionState.Activating == 1 and Enum.AddOnRestrictionState.Active == 2,
+    'the enums must carry the values of the client')
+-- The trap the notes name: during ADDON_RESTRICTION_STATE_CHANGED the
+-- active answer is always false, so the payload is the only source.
+local activeDuring, payloadType, payloadState
+local restriction = CreateFrame("Frame")
+restriction:RegisterEvent("ADDON_RESTRICTION_STATE_CHANGED")
+restriction:SetScript("OnEvent", function(_, _, kind, state)
+    activeDuring = C_RestrictedActions.IsAddOnRestrictionActive(kind)
+    payloadType, payloadState = kind, state
+end)
+game:Fire("ADDON_RESTRICTION_STATE_CHANGED", Enum.AddOnRestrictionType.Chat, Enum.AddOnRestrictionState.Active)
+assert(activeDuring == false, 'IsAddOnRestrictionActive must answer false during the event')
+assert(payloadType == 5 and payloadState == 2, 'the event must carry the type and the state')
+game.chat.restriction = 0
+print('ok - the lockdown and the restriction state answer their knobs, with the event trap')
+
+-- Custom channels. GetChannelName answers the id of a channel the player
+-- is in, and zero for a channel the player is not in.
+local id, name = GetChannelName("healercd")
+assert(id == 0 and name == "", 'a channel the player is not in answers zero')
+id, name = game.chat:Join("healercd")
+assert(type(id) == "number" and id > 0 and name == "healercd", 'Join must put the player in the channel')
+assert(select(1, GetChannelName("healercd")) == id, 'GetChannelName must find the channel by name')
+assert(select(2, GetChannelName(id)) == "healercd", 'GetChannelName must find the channel by id')
+game.chat:Leave("healercd")
+assert(select(1, GetChannelName("healercd")) == 0, 'Leave must take the player out of the channel')
+print('ok - a custom channel answers its id when the player is in it, and zero otherwise')
+
+-- A refused send. The game can refuse a send in two ways: it fires
+-- ADDON_ACTION_BLOCKED or ADDON_ACTION_FORBIDDEN for the addon during
+-- the call, or it raises. game.chat.refuse picks the way: "blocked",
+-- "forbidden", or "error". A refused send leaves no line in the recorder.
+local refusals = {}
+local watcher = CreateFrame("Frame")
+watcher:RegisterEvent("ADDON_ACTION_BLOCKED")
+watcher:RegisterEvent("ADDON_ACTION_FORBIDDEN")
+watcher:SetScript("OnEvent", function(_, event, addon, what)
+    refusals[#refusals + 1] = event .. ":" .. tostring(addon) .. ":" .. tostring(what)
+end)
+for _, way in ipairs({ "blocked", "forbidden", "error" }) do
+    game.chat.refuse = way
+    local count = #game.chat.sent
+    local failed, err = pcall(C_ChatInfo.SendChatMessage, "refused", "PARTY")
+    if way == "error" then
+        assert(failed == false, 'the "error" refusal must raise')
+    else
+        assert(failed == true, 'the "' .. way .. '" refusal must not raise')
+    end
+    assert(#game.chat.sent == count, 'a refused send must leave no line in the recorder')
+end
+assert(table.concat(refusals, "|") == "ADDON_ACTION_BLOCKED:HealerOOM:C_ChatInfo.SendChatMessage"
+    .. "|ADDON_ACTION_FORBIDDEN:HealerOOM:C_ChatInfo.SendChatMessage",
+    'a silent refusal must fire the event for this addon, naming the call')
+game.chat.refuse = false
+C_ChatInfo.SendChatMessage("after the refusal", "PARTY")
+assert(game.chat.sent[#game.chat.sent].text == "after the refusal", 'a send goes through again when nothing refuses it')
+print('ok - a refused send fires ADDON_ACTION_BLOCKED or ADDON_ACTION_FORBIDDEN, or raises, and records nothing')
+
+-- The shape of the group. game.group sets the home group: solo, a party
+-- of n, or a raid of n. GetNumGroupMembers counts players and takes no
+-- pet argument on Forever, so pets never change the count.
+game.group:SetParty(5)
+assert(IsInGroup() == true and IsInRaid() == false and GetNumGroupMembers() == 5,
+    'a party of five answers IsInGroup, not IsInRaid, and five members')
+game.group.pets = 2
+assert(GetNumGroupMembers() == 5, 'pets are not members: the count stays five')
+game.group.pets = 0
+assert(IsInGroup(LE_PARTY_CATEGORY_HOME) == true and IsInGroup(LE_PARTY_CATEGORY_INSTANCE) == false,
+    'a party formed in the world is the home group')
+game.group:SetRaid(8)
+assert(IsInRaid() == true and IsInGroup() == true and GetNumGroupMembers() == 8, 'a raid of eight answers IsInRaid')
+game.group:SetSolo()
+assert(IsInGroup() == false and IsInRaid() == false and GetNumGroupMembers() == 0, 'solo answers no group')
+-- An instance group, as a dungeon finder makes it, exists on its own:
+-- the player has no home group and still has five members.
+game.group:SetInstance("party", 5)
+assert(IsInGroup(LE_PARTY_CATEGORY_HOME) == false, 'the home group is still solo')
+assert(IsInGroup(LE_PARTY_CATEGORY_INSTANCE) == true and IsInGroup() == true,
+    'the no-argument IsInGroup answers for the instance group when there is one')
+assert(GetNumGroupMembers() == 5 and IsInRaid() == false, 'the instance group counts, and it is not a raid')
+game.group:SetInstance("raid", 3)
+assert(IsInRaid() == true and IsInRaid(LE_PARTY_CATEGORY_HOME) == false,
+    'an arena group is a raid to IsInRaid, and still no home raid')
+game.group:LeaveInstance()
+assert(IsInGroup() == false and IsInRaid() == false, 'leaving the instance group leaves the player solo')
+print('ok - the group knobs answer IsInGroup, IsInRaid, and GetNumGroupMembers, with a home and an instance group')
+
+-- The instance. game.instance:Enter(type, name) puts the player in an
+-- instance of that type; game.instance:Leave() takes the player out.
+game.instance:Enter("party", "The Deadmines")
+local inInstance, instanceType = IsInInstance()
+assert(inInstance == true and instanceType == "party", 'IsInInstance answers whether and what')
+local info = { GetInstanceInfo() }
+assert(info[1] == "The Deadmines" and info[2] == "party", 'GetInstanceInfo answers name and type first')
+game.instance:Enter("pvp")
+inInstance, instanceType = IsInInstance()
+assert(inInstance == true and instanceType == "pvp", 'a battleground is an instance of type pvp')
+game.instance:Enter("arena")
+assert(select(2, IsInInstance()) == "arena", 'an arena is an instance of type arena')
+game.instance:Leave()
+inInstance, instanceType = IsInInstance()
+assert(inInstance == false and instanceType == "none", 'out of the instance the type is none')
+game.pvp.battleground = true
+assert(C_PvP.IsBattleground() == true and C_PvP.IsArena() == false, 'the C_PvP knobs answer their own questions')
+game.pvp.battleground, game.pvp.arena = false, true
+assert(C_PvP.IsBattleground() == false and C_PvP.IsArena() == true, 'the arena knob answers IsArena')
+game.pvp.arena = false
+print('ok - the instance knobs answer IsInInstance, GetInstanceInfo, and C_PvP')
+
+-- Role, life, and combat of the player.
+game.player.role = "HEALER"
+assert(UnitGroupRolesAssigned("player") == "HEALER", 'the role knob answers UnitGroupRolesAssigned')
+game.player.dead = true
+assert(UnitIsDeadOrGhost("player") == true and UnitIsDead("player") == true, 'dead answers the life questions')
+game.player.dead, game.player.ghost = false, true
+assert(UnitIsDeadOrGhost("player") == true and UnitIsGhost("player") == true, 'a ghost counts as dead or ghost')
+game.player.ghost = false
+assert(UnitIsDeadOrGhost("player") == false, 'alive answers false')
+game.player.inCombat = true
+assert(InCombatLockdown() == true and UnitAffectingCombat("player") == true, 'the combat knob answers both combat questions')
+game.player.inCombat = false
+assert(InCombatLockdown() == false, 'out of combat the lockdown is off')
+print('ok - the role, life, and combat knobs answer their API')
+
+-- An API that may be absent. game:RemoveApi(name) takes a global or a
+-- field of a global away, as a build without that API would;
+-- game:RestoreApi(name) brings it back.
+game:RemoveApi("C_PvP")
+assert(C_PvP == nil, 'RemoveApi must take the global away')
+game:RestoreApi("C_PvP")
+assert(type(C_PvP) == "table" and C_PvP.IsArena ~= nil, 'RestoreApi must bring the global back')
+game:RemoveApi("C_ChatInfo.InChatMessagingLockdown")
+assert(C_ChatInfo.InChatMessagingLockdown == nil, 'RemoveApi must take a field away')
+assert(C_ChatInfo.SendChatMessage ~= nil, 'the other functions of the table stay')
+game:RestoreApi("C_ChatInfo.InChatMessagingLockdown")
+assert(type(C_ChatInfo.InChatMessagingLockdown) == "function", 'RestoreApi must bring the field back')
+print('ok - RemoveApi and RestoreApi take an absent API away and bring it back')
+
+-- Slash commands. The client matches the typed word against every
+-- SLASH_<KEY><n> global, without case, and runs the handler of that key
+-- with the rest of the line. game:Slash(text) does the same.
+SLASH_OOM1, SLASH_OOM2 = "/oom", "/healeroom"
+local typed
+SlashCmdList.OOM = function(rest) typed = rest end
+game:Slash("/oom status")
+assert(typed == "status", 'the rest of the line must reach the handler')
+game:Slash("/OOM")
+assert(typed == "", 'the typed word matches without case, and a bare command passes an empty rest')
+game:Slash("  /healeroom   now  ")
+assert(typed == "now", 'the second name of the key works, and the rest is trimmed')
+typed = nil
+assert(not pcall(function() game:Slash("/nothing") end), 'an unknown command must raise')
+assert(typed == nil, 'an unknown command must reach no handler')
+print('ok - game:Slash runs the handler of a slash command the way the client does')
+
+-- Add-on metadata. GetAddOnMetadata answers from the manifest.
+assert(GetAddOnMetadata("HealerOOM", "Version") == "0.1.0", 'the version comes from the manifest')
+assert(GetAddOnMetadata("HealerOOM", "Title") == "Healer OOM", 'the title comes from the manifest')
+assert(GetAddOnMetadata("HealerOOM", "Nope") == nil, 'an unknown field answers nil')
+assert(GetAddOnMetadata("OtherAddon", "Version") == nil, 'another addon answers nil')
+print('ok - GetAddOnMetadata answers from the manifest')
+
+-- A new session is a fresh client. The addon table and the saved table
+-- of an earlier session are gone until the game hands them over again,
+-- and every fake is a new one.
+HealerOOM, HealerOOMDB = { stale = true }, { stale = true }
+local again = dofile('tests/addon.lua')()
+assert(HealerOOM == again.namespace and HealerOOM.stale == nil,
+    'a new session must load the addon into a fresh namespace')
+assert(HealerOOMDB == nil, 'a new session must start without a saved table')
+assert(again ~= game and again.clock.now == 0 and #again.printed == 0,
+    'a new session must have fresh recorders and a fresh clock')
+print('ok - a new session is a fresh client')
