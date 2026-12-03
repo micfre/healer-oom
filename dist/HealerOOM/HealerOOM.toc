@@ -1,0 +1,12 @@
+## Interface: 16001
+## Title: Healer OOM
+## Notes: Announces low mana, out of mana, death and resurrection to your group. /oom
+## Author: micfre
+## Version: 0.1.0
+## Category: Combat
+## SavedVariables: HealerOOMDB
+
+# Core owns the namespace, the constants, the defaults, the setters that
+# validate every setting, and the load of the saved table. Every later
+# module hangs off what Core prepares, so it loads first.
+Core.lua
