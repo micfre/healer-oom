@@ -837,3 +837,92 @@ assert(reader().ExactPercent() == nil, 'under strategy C, there is no exact perc
 assert(game.mana.reads == probing and game.mana.percentReads == 0,
     'under strategy C, no poll may read the mana, with the page shown or not')
 print('ok - under strategy C there is no exact percent, and no poll reads the mana')
+
+-- The probe command prints the report of the reader: the strategy,
+-- whether it is verified, why each strategy is out when none works, the
+-- calibration widths of the curve probe, and the last reading. One fact
+-- per line. Each scenario is one strategy state, and the command is
+-- typed the way the player types it.
+local function probeLines()
+    local lines = {}
+    for index, entry in ipairs(game.printed) do lines[index] = entry.text end
+    return lines
+end
+local function assertProbe(expected)
+    local lines = probeLines()
+    assert(#lines == #expected, 'probe must print ' .. #expected .. ' lines, not ' .. #lines)
+    for index, line in ipairs(expected) do
+        assert(lines[index] == line, 'probe line ' .. index .. ' must be "' .. line .. '", not "' .. tostring(lines[index]) .. '"')
+    end
+end
+
+-- Strategy A: the game shows the mana numbers. The curve probe has no
+-- calibration and no reading.
+game = world(function(w) w.mana.secret = false end)
+game:Slash("/oom probe")
+assertProbe({
+    "Healer OOM: strategy: A",
+    "Healer OOM: state: strategy A: the game shows the mana numbers",
+    "Healer OOM: verified: yes",
+    "Healer OOM: calibration: none",
+    "Healer OOM: last reading: none",
+})
+print('ok - the probe command reports strategy A, with no calibration and no last reading')
+
+-- Strategy B, verified: four rows of calibration widths, two frames in
+-- two phases, and the reading of the self-test probe.
+game = world()
+game:Slash("/oom probe")
+assertProbe({
+    "Healer OOM: strategy: B",
+    "Healer OOM: state: strategy B: the curve probe is verified",
+    "Healer OOM: verified: yes",
+    "Healer OOM: calibration: answer phase 0: marker 40, no 19, yes 61",
+    "Healer OOM: calibration: answer phase 1: marker 190, no 169, yes 211",
+    "Healer OOM: calibration: echo phase 0: no 19, yes 61",
+    "Healer OOM: calibration: echo phase 1: no 169, yes 211",
+    "Healer OOM: last reading: yes, verified, at 0",
+})
+print('ok - the probe command reports strategy B verified, with its calibration widths and last reading')
+
+-- B unavailable: the layout channel is closed, so strategy C takes over.
+game = world(function(w) w.layout.secret = true end)
+game:Slash("/oom probe")
+assertProbe({
+    "Healer OOM: strategy: C",
+    "Healer OOM: state: strategy C: failed casts only; the zero-mana rule does not apply",
+    "Healer OOM: verified: no",
+    "Healer OOM: calibration: none",
+    "Healer OOM: last reading: none",
+})
+print('ok - the probe command reports strategy C when the curve probe cannot read a width')
+
+-- Strategy C, verified by a failed cast it heard in combat.
+game = world(function(w) w.layout.secret = true end)
+game.player.inCombat = true
+game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
+game:Slash("/oom probe")
+assertProbe({
+    "Healer OOM: strategy: C",
+    "Healer OOM: state: strategy C: failed casts only; the zero-mana rule does not apply",
+    "Healer OOM: verified: yes",
+    "Healer OOM: calibration: none",
+    "Healer OOM: last reading: none",
+})
+print('ok - the probe command reports strategy C verified after a failed cast')
+
+-- No strategy: the reader says why each one is out, on its own line.
+game = world(function(w)
+    w:RemoveApi("InCombatLockdown")
+    w.mana.maxSecret = true
+end)
+game:Slash("/oom probe")
+assertProbe({
+    "Healer OOM: strategy: none",
+    "Healer OOM: state: no strategy works: the mana cannot be read",
+    "Healer OOM: verified: no",
+    "Healer OOM: detail: A: the mana is hidden; B: the maximum mana is hidden; C: the client has no combat question",
+    "Healer OOM: calibration: none",
+    "Healer OOM: last reading: none",
+})
+print('ok - the probe command reports that no strategy works, with the reason of each')

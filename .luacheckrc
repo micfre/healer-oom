@@ -10,7 +10,8 @@ globals = {
     "HealerOOM",
     "HealerOOMDB",
     -- The slash-command registration of the client: one key, OOM, with
-    -- the two names /oom and /healeroom. No file uses it yet.
+    -- the two names /oom and /healeroom. The Commands register both under
+    -- the one handler.
     "SlashCmdList",
     "SLASH_OOM1",
     "SLASH_OOM2",
@@ -48,4 +49,6 @@ globals = {
     "GameFontNormal",
     "GameFontHighlight",
     "GetAddOnMetadata",
+    -- The chat frame that shows the printed lines of the commands.
+    "DEFAULT_CHAT_FRAME",
 }
