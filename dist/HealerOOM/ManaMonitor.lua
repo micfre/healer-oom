@@ -21,7 +21,9 @@
 --
 -- The episodes. Each threshold has its own episode: the time from the
 -- crossing until the mana recovers past the re-arm point. A threshold
--- announces once per episode.
+-- announces once per episode. The episode ends when the mana reaches
+-- the re-arm point, the threshold plus ten points capped at a hundred,
+-- and the next crossing starts a new one.
 --
 -- The double crossing. When one poll crosses both thresholds, only the
 -- out-of-mana line goes out, and the low-mana threshold counts as
@@ -44,12 +46,23 @@ local _, ns = ...
 local Monitor = {}
 ns.ManaMonitor = Monitor
 
+-- The re-arm point of a threshold is the threshold plus this many points.
+local RE_ARM_POINTS = 10
+
 -- The episodes, one per threshold: whether the episode is active, and
 -- whether the threshold announced in it.
 local episodes = {
     LOW_MANA = { active = false, announced = false },
     OUT_OF_MANA = { active = false, announced = false },
 }
+
+-- The re-arm point of a threshold: the threshold plus ten points, capped
+-- at a hundred.
+local function reArmPoint(threshold)
+    local point = threshold + RE_ARM_POINTS
+    if point > 100 then return 100 end
+    return point
+end
 
 -- The line of a kind is still true when the mana is still under the
 -- threshold of that line and above zero. The thresholds are read when
@@ -82,6 +95,14 @@ local function poll()
     local low, oom = episodes.LOW_MANA, episodes.OUT_OF_MANA
     local lowThreshold = ns.GetSetting("lowManaThreshold")
     local oomThreshold = ns.GetSetting("oomThreshold")
+
+    -- An active episode ends when the mana reaches its re-arm point.
+    if oom.active and reader.AtLeast(reArmPoint(oomThreshold)) then
+        oom.active, oom.announced = false, false
+    end
+    if low.active and reader.AtLeast(reArmPoint(lowThreshold)) then
+        low.active, low.announced = false, false
+    end
 
     -- The crossings of the episodes that are not active.
     local lowCrossed = not low.active and reader.AtLeast(lowThreshold + 1) == false

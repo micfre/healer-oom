@@ -117,6 +117,120 @@ assert(#game.chat.sent == 1 and HealerOOM.Announcer.LastDrop() == nil,
     'and the low mana line must not come later for the same episode')
 print('ok - a poll that crosses both thresholds sends only "Healer is OOM."')
 
+-- Each threshold announces once per episode, and again when the mana
+-- reaches the re-arm point, the threshold plus ten, and crosses again.
+-- The re-arm point of the low-mana threshold of 25 is 35. Inside the
+-- episode the line stays quiet, however the mana moves, and the quiet
+-- is the episode and not the thirty-second gap: the gap is long over.
+-- At exactly 35 the episode ends, and the next crossing sends the line.
+game = world()
+mana(game, 20)
+game:Advance(0.5)
+mana(game, 30)
+game:Advance(30)
+mana(game, 20)
+game:Advance(2)
+assert(#game.chat.sent == 1, 'the low mana line must not come again inside the episode, at 32.5')
+mana(game, 34)
+game:Advance(1)
+mana(game, 20)
+game:Advance(2)
+assert(#game.chat.sent == 1, '34 is below the re-arm point: the episode goes on')
+mana(game, 35)
+game:Advance(0.5)
+mana(game, 20)
+game:Advance(0.5)
+sent = game.chat.sent
+assert(#sent == 2 and sent[2].text == LOW and sent[2].at == 36.5,
+    'after the mana reached 35, the next crossing must send the line again, at 36.5')
+print('ok - the low mana threshold re-arms at the threshold plus ten, and announces again at the next crossing')
+
+-- The out-of-mana threshold re-arms the same way, at 5 plus ten, which
+-- is 15.
+game = world()
+mana(game, 4)
+game:Advance(0.5)
+mana(game, 14)
+game:Advance(31)
+mana(game, 4)
+game:Advance(1)
+assert(#game.chat.sent == 1, '14 is below the re-arm point of 15: the out-of-mana line must not come again, at 32.5')
+mana(game, 15)
+game:Advance(0.5)
+mana(game, 4)
+game:Advance(0.5)
+sent = game.chat.sent
+assert(#sent == 2 and sent[2].text == OOM and sent[2].at == 33.5,
+    'after the mana reached 15, the next crossing must send the out-of-mana line again, at 33.5')
+print('ok - the out-of-mana threshold re-arms at the threshold plus ten')
+
+-- The two episodes are separate. A dip below the out-of-mana threshold
+-- inside a low-mana episode sends the out-of-mana line and nothing
+-- else. Each episode goes on until its own re-arm point: a second dip
+-- inside the out-of-mana episode sends nothing, and the low-mana
+-- episode outlasts it, through 30 percent, until the mana reaches 35.
+game = world()
+mana(game, 20)
+game:Advance(0.5)
+mana(game, 4)
+game:Advance(3.5)
+sent = game.chat.sent
+assert(#sent == 2 and sent[1].text == LOW and sent[1].at == 0.5 and sent[2].text == OOM and sent[2].at == 3.5,
+    'the low mana line comes at 0.5 and the out-of-mana line at 3.5')
+mana(game, 10)
+game:Advance(2)
+mana(game, 4)
+game:Advance(2)
+assert(#game.chat.sent == 2, 'a second dip inside the out-of-mana episode, at 6.0, must send nothing')
+mana(game, 20)
+game:Advance(2)
+mana(game, 30)
+game:Advance(2)
+mana(game, 24)
+game:Advance(2)
+assert(#game.chat.sent == 2, 'a new dip below 25 at 12.0 is still the low-mana episode: nothing until the mana reaches 35')
+mana(game, 35)
+game:Advance(17.5)
+mana(game, 24)
+game:Advance(0.5)
+sent = game.chat.sent
+assert(#sent == 3 and sent[3].text == LOW and sent[3].at == 32.0,
+    'after the mana reached 35, the next dip must send the low mana line again, at 32.0')
+print('ok - the two episodes are separate, and each ends at its own re-arm point')
+
+-- The re-arm point follows the thresholds of the settings. With the
+-- low-mana threshold at 50 and the out-of-mana threshold at 1, the
+-- re-arm points are 60 and 11. Half a percent is below the threshold of
+-- 1, and exactly one percent is not.
+game = world({ lowManaThreshold = 50, oomThreshold = 1 })
+mana(game, 45)
+game:Advance(0.5)
+mana(game, 55)
+game:Advance(31)
+mana(game, 45)
+game:Advance(1)
+assert(#game.chat.sent == 1 and game.chat.sent[1].text == LOW, 'with the threshold at 50, the episode goes on until 60')
+mana(game, 60)
+game:Advance(0.5)
+mana(game, 45)
+game:Advance(0.5)
+assert(#game.chat.sent == 2 and game.chat.sent[2].text == LOW and game.chat.sent[2].at == 33.5,
+    'after 60, the next crossing sends the line, at 33.5')
+game:Advance(3)
+game.mana.current = 500
+game:Advance(0.5)
+assert(#game.chat.sent == 3 and game.chat.sent[3].text == OOM and game.chat.sent[3].at == 37.0,
+    'half a percent is below the out-of-mana threshold of 1: the line comes at 37.0')
+game.mana.current = 1000
+game:Advance(2)
+game.mana.current = 11000
+game:Advance(0.5)
+game.mana.current = 1000
+game:Advance(2)
+assert(#game.chat.sent == 3 and HealerOOM.Announcer.LastDrop() == nil,
+    'exactly one percent is not below the threshold, and the episode ends at 11 and not before')
+print('ok - the re-arm point follows the thresholds of the settings')
+
 -- The sweep over every session of the suite: no line went to Say or to
 -- any chat type but the three channels, no addon message went out, and
 -- nothing was printed.
