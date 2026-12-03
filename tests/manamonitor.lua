@@ -487,24 +487,27 @@ assert(#game.chat.sent == 2, 'out of combat a failed cast sends nothing, and no 
 assert(#game.printed == 0, 'the addon must print nothing')
 print('ok - under strategy C a failed cast in combat sends "Healer is OOM." on the next poll')
 
--- The check of that line stays true for its poll only. The next poll
--- cannot know whether the mana is still out. A failed cast right after
--- another line waits for the three seconds between two lines, and on the
--- next poll the line is no longer true: it is dropped, and never sent.
+-- The line from a failed cast waits its turn like any other line.
+-- Nothing can check it later, so it carries no check and stays true for
+-- the life of the request. A failed cast right after another line waits
+-- for the three seconds between two lines and goes out at the
+-- three-second mark. Nothing is dropped: the limit of the Announcer on a
+-- waiting line, three seconds, is what handles staleness.
 game = world(nil, function(w) w.mana.secret = true end)
 game.player.inCombat = true
 HealerOOM.Announcer.Request("RESURRECT", "Resurrecting %t.")
 game:Advance(0.5)
 game:Fire("UI_ERROR_MESSAGE", LE_GAME_ERR_OUT_OF_MANA, ERR_OUT_OF_MANA)
+game:Advance(2.5)
+assert(#game.chat.sent == 1 and HealerOOM.Announcer.LastDrop() == nil,
+    'the out-of-mana line must wait for the three seconds between two lines, and nothing must be dropped')
 game:Advance(0.5)
-assert(#game.chat.sent == 1, 'the out-of-mana line must wait for the three seconds')
-game:Advance(0.5)
-local dropped = HealerOOM.Announcer.LastDrop()
-assert(#game.chat.sent == 1 and dropped.kind == "OUT_OF_MANA" and dropped.reason == "it is no longer true" and dropped.at == 1.5,
-    'the line must be dropped on the next poll, at 1.5, with the reason')
+sent = game.chat.sent
+assert(#sent == 2 and sent[2].text == OOM and sent[2].at == 3.5,
+    'and the line must go out at the three-second mark, at 3.5, not be lost')
 game:Advance(10)
-assert(#game.chat.sent == 1, 'and it must never go out')
-print('ok - under strategy C the check of the line stays true for its poll only')
+assert(#game.chat.sent == 2 and HealerOOM.Announcer.LastDrop() == nil, 'and once is once')
+print('ok - under strategy C the line from a failed cast waits its turn and goes out at the 3-second mark')
 
 -- The sweep over every session of the suite: no line went to Say or to
 -- any chat type but the three channels, no addon message went out, and

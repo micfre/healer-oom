@@ -43,16 +43,17 @@
 -- crossed. The mana is at its level, so the first poll is a crossing.
 --
 -- Strategy C hears a failed cast and nothing else. The monitor takes
--- that answer and raises the out-of-mana line once, with a check that
--- stays true for that poll only: the next poll cannot know whether the
--- mana is still out, and a line that could not go out at once is dropped
--- as no longer true rather than sent late. The reader hears one cast in
--- sixty seconds, so the line has the same rhythm, and no episode and no
--- re-arm point exists under strategy C. The zero-mana rule cannot be
--- checked either; the state line of the reader says so.
+-- that answer and raises the out-of-mana line once. Nothing can check
+-- that line later, so it carries no check and stays true for the life
+-- of the request, like any other waiting line: the Announcer sends it
+-- when its turn comes, and drops it when it waited longer than three
+-- seconds. The reader hears one cast in sixty seconds, so the line has
+-- the same rhythm, and no episode and no re-arm point exists under
+-- strategy C. The zero-mana rule cannot be checked either; the state
+-- line of the reader says so.
 --
--- Every request carries a check that says whether the line is still
--- true: the mana is still under the threshold and above zero.
+-- Every request of an episode carries a check that says whether the line
+-- is still true: the mana is still under the threshold and above zero.
 
 local _, ns = ...
 
@@ -68,10 +69,6 @@ local episodes = {
     LOW_MANA = { active = false, announced = false },
     OUT_OF_MANA = { active = false, announced = false },
 }
-
--- The check of the last line from a failed cast. It stays true for one
--- poll: the next poll sets it to false before anything else runs.
-local castCheck = nil
 
 -- The re-arm point of a threshold: the threshold plus ten points, capped
 -- at a hundred.
@@ -117,19 +114,14 @@ local function poll()
     local lowThreshold = ns.GetSetting("lowManaThreshold")
     local oomThreshold = ns.GetSetting("oomThreshold")
 
-    -- The check of a line from a failed cast was true for its poll.
-    if castCheck ~= nil then
-        castCheck.valid = false
-        castCheck = nil
-    end
-
-    -- Strategy C: a heard failed cast is the out-of-mana line, once. No
+    -- Strategy C: a heard failed cast is the out-of-mana line, once.
+    -- Nothing can check that line later, so it carries no check: it
+    -- stays true for the life of the request, like any line that waits
+    -- for its turn, and the Announcer drops it if it waits too long. No
     -- predicate has an answer under strategy C, so there is nothing else
     -- to ask on this poll.
     if reader.TakeFailedCast() then
-        local check = { valid = true }
-        castCheck = check
-        ns.Announcer.Request("OUT_OF_MANA", messageOf("OUT_OF_MANA"), function() return check.valid end)
+        ns.Announcer.Request("OUT_OF_MANA", messageOf("OUT_OF_MANA"))
         return
     end
 
