@@ -65,6 +65,18 @@ local BOX_Y = -38
 local BOX_WIDTH = 300
 local BOX_HEIGHT = 20
 local BOX_X = 100
+local DROPDOWN_WIDTH = 130
+local DROPDOWN_HEIGHT = 24
+
+-- The choices of the two drop-downs, in the order the menu offers them:
+-- the text of the radio and the value it stores. The channel never
+-- offers Say: the client wants a key press for it.
+local CHANNELS = {
+    { "Party", "PARTY" }, { "Raid", "RAID" }, { "Custom", "CUSTOM" },
+}
+local GROUP_TYPES = {
+    { "Party", "PARTY" }, { "Full Party", "FULL_PARTY" }, { "Raid", "RAID" },
+}
 
 -- The atlas of the thumb of the client's own sliders. The slider is
 -- built by hand, without a Blizzard template, and takes the same thumb.
@@ -97,6 +109,14 @@ local sliders = {}
 -- The message boxes of the page, by setting: the box, and flags for
 -- the hint it shows and for the moments the page sets its text.
 local boxes = {}
+
+-- The drop-downs of the page, by setting: the button of the drop-down,
+-- or a text when the build has no drop-down button, and the choices.
+local dropdowns = {}
+
+-- The name box of a custom channel: the row it sits on, the box, its
+-- label, and a flag for the moments the page sets its text.
+local channelName = nil
 
 -- Makes a frame of a widget type on the first template the build has,
 -- through protected calls: a template the build lacks makes CreateFrame
@@ -272,6 +292,97 @@ local function announcement(kind, label, note, threshold, range)
     if threshold ~= nil then addSlider(record, threshold, range) end
 end
 
+-- Puts the name box of a custom channel on the channel row, under the
+-- note, with its label. Every change writes through the setter.
+local function addChannelName(record)
+    local entry = { record = record, quiet = false }
+    entry.label = text(record.frame, GameFontHighlight, TEXT_X, BOX_Y + 3)
+    entry.label:SetText("Channel name")
+    local frame = create("EditBox", record.frame, "InputBoxTemplate")
+    if frame ~= nil then
+        frame:SetPoint("TOPLEFT", record.frame, "TOPLEFT", BOX_X, BOX_Y)
+        frame:SetSize(BOX_WIDTH, BOX_HEIGHT)
+        frame:SetScript("OnTextChanged", function(self)
+            if entry.quiet then return end
+            ns.SetSetting("customChannel", self:GetText())
+        end)
+        entry.box = frame
+    end
+    channelName = entry
+end
+
+-- Shows the name box only for the Custom channel, on the saved name,
+-- and gives the channel row the height of what it shows. The rows under
+-- it move up and down with that, so the page stays short.
+local function syncChannelName()
+    if channelName == nil then return end
+    local custom = ns.GetSetting("channel") == "CUSTOM"
+    channelName.quiet = true
+    if channelName.box ~= nil then
+        channelName.box:SetText(ns.GetSetting("customChannel"))
+        channelName.box:SetShown(custom)
+    end
+    channelName.quiet = false
+    channelName.label:SetShown(custom)
+    local height = custom and BOX_ROW or CHECK_ROW
+    if channelName.record.height ~= height then
+        channelName.record.height = height
+        layout()
+    end
+end
+
+-- Names the saved value of a drop-down: the button builds its menu
+-- again, which puts the label on the selection, and a text shows the
+-- name of the value.
+local function showDropdown(entry)
+    if entry.button ~= nil then
+        if type(entry.button.GenerateMenu) == "function" then
+            pcall(entry.button.GenerateMenu, entry.button)
+        end
+    elseif entry.text ~= nil then
+        local value = ns.GetSetting(entry.setting)
+        for _, choice in ipairs(entry.choices) do
+            if choice[2] == value then entry.text:SetText(choice[1]) return end
+        end
+        entry.text:SetText("")
+    end
+end
+
+-- Puts a drop-down on a row, next to its label: a drop-down button on
+-- the first modern template the build has, filled through the menu
+-- utility of the client. The generator makes one radio per choice. A
+-- radio answers whether it is the saved value, and picking one writes
+-- the value through the setter. The label of the button names the saved
+-- value; when the value changes outside the menu, the page builds the
+-- menu again, as the client asks for. A build without the drop-down
+-- button keeps the label as a text.
+local function addDropdown(record, setting, choices)
+    local entry = { setting = setting, choices = choices }
+    local button = create("DropdownButton", record.frame, "WowStyle1DropdownTemplate", "WowStyle2DropdownTemplate")
+    if button ~= nil then
+        button:SetPoint("LEFT", record.label, "RIGHT", 8, 0)
+        button:SetSize(DROPDOWN_WIDTH, DROPDOWN_HEIGHT)
+        local function isSelected(data)
+            return ns.GetSetting(setting) == data
+        end
+        local function setSelected(data)
+            ns.SetSetting(setting, data)
+            showDropdown(entry)
+            syncChannelName()
+        end
+        button:SetupMenu(function(_, root)
+            for _, choice in ipairs(choices) do
+                root:CreateRadio(choice[1], isSelected, setSelected, choice[2])
+            end
+        end)
+        entry.button = button
+    else
+        entry.text = text(record.frame, GameFontHighlight)
+        entry.text:SetPoint("LEFT", record.label, "RIGHT", 8, 0)
+    end
+    dropdowns[setting] = entry
+end
+
 -- Puts every control of the page on the saved value of its setting,
 -- read through the getter. The page is built on the saved table, and
 -- OnRefresh runs it again each time the options window shows the page.
@@ -285,6 +396,10 @@ local function sync()
     for setting, entry in pairs(boxes) do
         showMessage(entry, ns.GetSetting(setting))
     end
+    for _, entry in pairs(dropdowns) do
+        showDropdown(entry)
+    end
+    syncChannelName()
 end
 
 -- Builds the page: a hidden canvas under UIParent, named for the
@@ -299,9 +414,13 @@ local function build()
     page.OnRefresh = sync
 
     addCheck(row(CHECK_ROW, "Enabled", "The master switch. Every announcement is off when it is off."), "enabled")
-    row(CHECK_ROW, "Channel", "Where the lines go. Say is not offered: the client wants a key press for it.")
-    row(CHECK_ROW, "Group type",
+    local channel = row(CHECK_ROW, "Channel",
+        "Where the lines go. Say is not offered: the client wants a key press for it.")
+    addDropdown(channel, "channel", CHANNELS)
+    addChannelName(channel)
+    local group = row(CHECK_ROW, "Group type",
         "Party is a party of any size. Full Party is a party of five. Raid is a raid of any size.")
+    addDropdown(group, "groupType", GROUP_TYPES)
     addCheck(row(CHECK_ROW, "Only in an instance",
         "Announce only in a dungeon or a raid. Open-world groups stay quiet."), "onlyInInstance")
     addCheck(row(CHECK_ROW, "Announce in arenas",

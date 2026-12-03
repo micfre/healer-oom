@@ -46,8 +46,10 @@
 --                   the text of the button the text of the radio, and
 --                   closes the menu. When the button is shown, the menu is
 --                   generated and the text comes from the selected radio,
---                   or from SetDefaultText. IsMenuOpen, OpenMenu,
---                   CloseMenu, and GetText are there for a suite
+--                   or from SetDefaultText. GenerateMenu builds the menu
+--                   again for a value that changed outside the menu.
+--                   IsMenuOpen, OpenMenu, CloseMenu, and GetText are
+--                   there for a suite
 --   Texture         CreateTexture on a frame; SetTexture, SetAtlas,
 --                   SetColorTexture, SetAllPoints, SetPoint, SetSize
 return function(world)
@@ -289,6 +291,10 @@ return function(world)
         function frame:IsMenuOpen() return self.menuOpen == true end
         function frame:GetText() return self.text or self.defaultText end
         function frame:Click() self:OpenMenu() end
+        -- The page calls GenerateMenu when the saved value changed
+        -- outside the menu: the menu is built again and the text names
+        -- the selection, as the mixin of the client does.
+        function frame:GenerateMenu() generate(self) selection(self) end
         frame.hooks.OnShow = function(self)
             generate(self)
             selection(self)

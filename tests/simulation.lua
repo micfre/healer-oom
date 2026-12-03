@@ -867,6 +867,12 @@ assert(dropdown.menu.radios[1].isSelected("PARTY") == false and dropdown.menu.ra
     'the radios must answer whether they are selected')
 dropdown:SetDefaultText("Pick one")
 assert(dropdown:GetText() == "Raid", 'a selected radio wins over the default text')
+-- A value that changes outside the menu reaches the button through
+-- GenerateMenu, which builds the menu again and closes nothing.
+current = "PARTY"
+dropdown:GenerateMenu()
+assert(dropdown:GetText() == "Party" and dropdown:IsMenuOpen() == false,
+    'GenerateMenu must put the text on a selection that changed outside the menu')
 game:RemoveTemplate("WowStyle1DropdownTemplate")
 assert(pcall(CreateFrame, "DropdownButton", nil, page, "WowStyle1DropdownTemplate") == false,
     'the chain must find WowStyle1 gone when the build lacks it')

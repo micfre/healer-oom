@@ -493,3 +493,132 @@ box:ClearFocus()
 assert(box:GetText() == "Healer is low mana." and grey(box),
     'a cleared and left box must show the default again, in grey')
 print('ok - line breaks come out, and an empty message falls back to the default and its grey hint')
+
+-- The drop-downs. The channel and the group type are drop-down buttons
+-- on the modern template of the client. They are filled through the
+-- menu utility of the client: SetupMenu keeps a generator, and the
+-- generator fills the root description with one radio per choice. A
+-- click opens the menu, a radio writes its value through the setter,
+-- and the label of the button names the value. Say is not offered.
+local function choicesOf(dropdown)
+    local found = {}
+    for _, radio in ipairs(dropdown.menu.radios) do found[radio.data] = radio.text end
+    return found
+end
+game = world()
+local channel = control(rowByLabel("Channel"), "DropdownButton")
+local groupType = control(rowByLabel("Group type"), "DropdownButton")
+assert(channel ~= nil and groupType ~= nil, 'the channel and the group type must be drop-down buttons')
+assert(channel.template == "WowStyle1DropdownTemplate" and groupType.template == "WowStyle1DropdownTemplate",
+    'the drop-downs must sit on the first modern template of the client')
+assert(channel:GetText() == "Party" and groupType:GetText() == "Party",
+    'the labels must name the saved values, not "' .. tostring(channel:GetText()) .. '"')
+channel:Click()
+assert(channel:IsMenuOpen() == true, 'a click must open the menu of the drop-down')
+local offered = choicesOf(channel)
+assert(offered.PARTY == "Party" and offered.RAID == "Raid" and offered.CUSTOM == "Custom",
+    'the channel must offer Party, Raid, and Custom')
+assert(offered.SAY == nil and offered.YELL == nil and offered.INSTANCE == nil and offered.WHISPER == nil,
+    'Say, and every other chat type, must not be offered')
+assert(#channel.menu.radios == 3, 'the channel must offer three choices and no more')
+channel.menu.radios[3]:Select()
+assert(HealerOOMDB.channel == "CUSTOM" and channel:GetText() == "Custom" and channel:IsMenuOpen() == false,
+    'the Custom radio must store CUSTOM, name it on the button, and close the menu')
+assert(channel.menu.radios[1].isSelected("PARTY") == false and channel.menu.radios[3].isSelected("CUSTOM") == true,
+    'the radios must answer whether they are the saved value')
+groupType:Click()
+offered = choicesOf(groupType)
+assert(offered.PARTY == "Party" and offered.FULL_PARTY == "Full Party" and offered.RAID == "Raid"
+    and #groupType.menu.radios == 3, 'the group type must offer Party, Full Party, and Raid')
+groupType.menu.radios[2]:Select()
+assert(HealerOOMDB.groupType == "FULL_PARTY" and groupType:GetText() == "Full Party",
+    'the Full Party radio must store FULL_PARTY and name it on the button')
+-- The saved values show on the page, and a wrong one never does.
+game = world({ channel = "RAID", groupType = "RAID" })
+assert(control(rowByLabel("Channel"), "DropdownButton"):GetText() == "Raid"
+    and control(rowByLabel("Group type"), "DropdownButton"):GetText() == "Raid",
+    'the drop-downs must show the saved values')
+game = world({ channel = "SAY", groupType = "TEAM" })
+assert(control(rowByLabel("Channel"), "DropdownButton"):GetText() == "Party"
+    and control(rowByLabel("Group type"), "DropdownButton"):GetText() == "Party",
+    'a wrong saved value must show its default on the drop-downs')
+-- A change made outside the page reaches the labels when the options
+-- window refreshes the page.
+HealerOOM.SetSetting("groupType", "FULL_PARTY")
+page():OnRefresh()
+assert(control(rowByLabel("Group type"), "DropdownButton"):GetText() == "Full Party",
+    'OnRefresh must put the label on the saved value again')
+print('ok - the drop-downs are on the modern template, filled through the menu utility, and name the saved value')
+
+-- The template chain. A template the build lacks makes CreateFrame
+-- raise, so the page takes the second modern template, and then a
+-- drop-down button without a template, which always works because the
+-- type is intrinsic. The menu works the same on each.
+game = ADDON(function(w) w:RemoveTemplate("WowStyle1DropdownTemplate") end)
+game:Login()
+channel = control(rowByLabel("Channel"), "DropdownButton")
+assert(channel.template == "WowStyle2DropdownTemplate", 'without the first template, the drop-down must take the second')
+pick(channel, "RAID")
+assert(HealerOOMDB.channel == "RAID" and channel:GetText() == "Raid", 'the second template must work as the first')
+game = ADDON(function(w)
+    w:RemoveTemplate("WowStyle1DropdownTemplate")
+    w:RemoveTemplate("WowStyle2DropdownTemplate")
+end)
+game:Login()
+channel = control(rowByLabel("Channel"), "DropdownButton")
+assert(channel ~= nil and channel.template == nil, 'without both templates, the drop-down must come without one')
+assert(channel:GetText() == "Party", 'a template-less drop-down must still name the saved value')
+pick(channel, "CUSTOM")
+assert(HealerOOMDB.channel == "CUSTOM" and channel:GetText() == "Custom", 'a template-less drop-down must still pick')
+-- A build that cannot make a drop-down button at all loses the control
+-- and nothing else: the row still names the saved value, as text.
+game = ADDON(function(w)
+    local original = CreateFrame
+    CreateFrame = function(kind, ...)
+        if kind == "DropdownButton" then error("unknown frame type 'DropdownButton'", 2) end
+        return original(kind, ...)
+    end
+end)
+game:Login({ channel = "RAID", groupType = "FULL_PARTY" })
+assert(control(rowByLabel("Channel"), "DropdownButton") == nil, 'a build without the drop-down type must get no drop-down')
+assert(showsText(rowByLabel("Channel"), "Raid") and showsText(rowByLabel("Group type"), "Full Party"),
+    'without a drop-down button, the rows must still name the saved values')
+print('ok - the drop-downs take the first template the build has, down to none, and work on each')
+
+-- The name box of a custom channel is there only for the Custom
+-- channel, so the page stays short. It shows the saved name, and every
+-- change writes through the setter.
+local function lineNamed(row, label)
+    for _, line in ipairs(controls(row, "FontString")) do
+        if line:GetText() == label then return line end
+    end
+    return nil
+end
+game = world()
+local channelRow = rowByLabel("Channel")
+local nameBox = control(channelRow, "EditBox")
+assert(nameBox ~= nil, 'the channel row must carry the name box of a custom channel')
+assert(nameBox:IsShown() == false, 'the name box must be hidden while the channel is Party')
+assert(lineNamed(channelRow, "Channel name") ~= nil and lineNamed(channelRow, "Channel name"):IsShown() == false,
+    'the label of the name box must be hidden while the channel is Party')
+local short = page().contentHeight
+game = world({ channel = "CUSTOM", customChannel = "healercd" })
+channelRow = rowByLabel("Channel")
+nameBox = control(channelRow, "EditBox")
+assert(nameBox:IsShown() == true and nameBox:GetText() == "healercd",
+    'for the Custom channel, the name box must show and hold the saved name')
+assert(lineNamed(channelRow, "Channel name"):IsShown() == true, 'for the Custom channel, the label of the name box must show')
+assert(page().contentHeight > short, 'the channel row must grow only when the name box shows')
+game = world()
+channelRow = rowByLabel("Channel")
+nameBox = control(channelRow, "EditBox")
+pick(control(channelRow, "DropdownButton"), "CUSTOM")
+assert(nameBox:IsShown() == true and nameBox:GetText() == "", 'picking Custom must show the name box, empty')
+enter(nameBox, "healercd")
+assert(HealerOOMDB.customChannel == "healercd", 'the name of the custom channel must write through the setter')
+enter(nameBox, "")
+assert(HealerOOMDB.customChannel == "", 'an empty name must store an empty name')
+pick(control(channelRow, "DropdownButton"), "RAID")
+assert(nameBox:IsShown() == false, 'picking another channel must hide the name box again')
+assert(page().contentHeight == short, 'and the channel row must be short again')
+print('ok - the name box of a custom channel shows only for the Custom channel and writes through the setter')

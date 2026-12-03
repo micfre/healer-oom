@@ -300,7 +300,7 @@ A frame of a widget type gets the methods of that widget. A suite finds the rows
 | Button | `button:GetText()`; `button:Click()` fires `OnClick`. |
 | Slider | `slider:SetValue(value)` stores the value inside the range and fires `OnValueChanged(self, value)`. The fields `min`, `max`, `step`, `orientation`, and `thumb` answer what the page set. |
 | Edit box | `box:SetText(text)` and `box:Type(text)` fire `OnTextChanged(self)`. `SetMaxLetters(n)` cuts every text at `n` letters. `GetTextColor()` answers the colour. `box:SetFocus()` and `box:ClearFocus()` fire `OnEditFocusGained` and `OnEditFocusLost`. |
-| Drop-down button | `dropdown:Click()` opens the menu and runs the generator of `SetupMenu`. The menu is `dropdown.menu`: `radios` and `buttons`, each with `text`, `data`, `isSelected`, and `setSelected` or `callback`. `radio:Select()` runs the callback, makes the text of the button the text of the radio, and closes the menu. `GetText()` answers the text of the selected radio, or the text of `SetDefaultText`. |
+| Drop-down button | `dropdown:Click()` opens the menu and runs the generator of `SetupMenu`. The menu is `dropdown.menu`: `radios` and `buttons`, each with `text`, `data`, `isSelected`, and `setSelected` or `callback`. `radio:Select()` runs the callback, makes the text of the button the text of the radio, and closes the menu. `dropdown:GenerateMenu()` builds the menu again and puts the text on the selection, as the client asks for after a change made outside the menu. `GetText()` answers the text of the selected radio, or the text of `SetDefaultText`. |
 | Texture | `frame:CreateTexture(name, layer)`; `SetColorTexture`, `SetTexture`, `SetAllPoints`, `SetPoint`, `SetSize`. |
 
 ### Type slash commands
