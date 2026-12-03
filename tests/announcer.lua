@@ -187,6 +187,39 @@ for _, pair in ipairs(PAIRS) do
 end
 print('ok - the priority is death, then out of mana, then resurrecting, then low mana')
 
+-- The four lines together, end to end. Every monitor exists now, so all
+-- four announcements can wait in the queue at once. The four requests
+-- come in the same tick. The death line goes first, because a death
+-- line that arrives later clears the others, as the death suite shows.
+-- The other three come after it, from the lowest priority to the
+-- highest, and each is raised again on every poll while it waits, the
+-- way a monitor does while its episode lasts. So no line is dropped as
+-- too old, and only the priority decides the order: death at 0.5, then
+-- out of mana at 3.5, then resurrecting at 6.5, then low mana at 9.5.
+-- Any two lines are three seconds apart, and nothing is dropped.
+game = world()
+local pending = { LOW_MANA = true, RESURRECT = true, OUT_OF_MANA = true }
+local function keepWaiting()
+    for kind in pairs(pending) do
+        raise(kind, TEXT[kind], nil, function() pending[kind] = nil end)
+    end
+end
+raise("DEATH", TEXT.DEATH)
+keepWaiting()
+HealerOOM.OnPoll(keepWaiting)
+game:Advance(10)
+sent = game.chat.sent
+local ORDER = { "Healer has died.", "Healer is OOM.", "Resurrecting %t.", "Healer is low mana." }
+assert(#sent == 4, 'four waiting lines must go out as four lines, not ' .. #sent)
+for index, text in ipairs(ORDER) do
+    assert(sent[index].text == text and sent[index].at == 0.5 + 3 * (index - 1),
+        'line ' .. index .. ' must be "' .. text .. '" at ' .. (0.5 + 3 * (index - 1)) .. ', not "'
+            .. tostring(sent[index].text) .. '" at ' .. tostring(sent[index].at))
+end
+assert(lastDrop() == nil and next(pending) == nil,
+    'no line may be dropped when all four wait: the order must come from the priority alone')
+print('ok - with all four lines waiting, death goes first, then out of mana, then resurrecting, then low mana')
+
 -- A line is dropped, never queued, with a recorded reason when the channel
 -- is not available, under lockdown, with the restriction state above zero,
 -- or when the game refuses the send. The lockdown and the restriction
