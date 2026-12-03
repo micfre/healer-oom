@@ -546,3 +546,41 @@ assert(#game.chat.sent == 2 and dropped ~= nil and dropped.kind == "LOW_MANA"
     and dropped.reason == "it waited longer than three seconds" and dropped.at == 4.0,
     'the low mana line must stay in the queue until it is too old, and be dropped at 4.0')
 print('ok - a resurrection request clears no waiting line')
+
+-- %t is replaced at every occurrence, in the resurrecting message only,
+-- and no other wildcard exists. A saved resurrecting message may name
+-- the player as often as it likes: every %t becomes the name. The rest
+-- of the text stays as it is saved, per cent signs and all.
+game = world({ resurrectMessage = "%t, %t, %t: here I come. Resurrecting %t. 100% sure, %s." })
+resurrect(game, "Tank")
+game:Advance(0.5)
+assert(#game.chat.sent == 1 and game.chat.sent[1].text == "Tank, Tank, Tank: here I come. Resurrecting Tank. 100% sure, %s.",
+    'every %t of the resurrecting message must become the name, and the rest of the text must stay, not "'
+        .. tostring(game.chat.sent[1] and game.chat.sent[1].text) .. '"')
+game = world({ resurrectMessage = "Raising %t, yes %t!" })
+resurrect(game, game.secret:Wrap("Tank"))
+game:Advance(0.5)
+assert(#game.chat.sent == 1 and game.chat.sent[1].text == "Raising a group member, yes a group member!",
+    '"a group member" must replace every %t when nobody can be named')
+print('ok - %t is replaced at every occurrence of the resurrecting message, and no other wildcard exists')
+
+-- The other three messages keep a %t as text: the death line and the
+-- two mana lines never name anybody. The mana is plain here, so
+-- strategy A answers the mana lines: the healer is at 20 percent, then
+-- at 2, and then dies.
+game = world({ deathMessage = "Healer has died. %t", lowManaMessage = "%t is low mana.", oomMessage = "%t is OOM." },
+    function(w) w.mana.secret = false end)
+game.mana.current = 20000
+game:Advance(0.5)
+sent = game.chat.sent
+assert(#sent == 1 and sent[1].text == "%t is low mana.", 'the low mana message must keep its %t as text')
+game.mana.current = 2000
+game:Advance(3.0)
+sent = game.chat.sent
+assert(#sent == 2 and sent[2].text == "%t is OOM." and sent[2].at == 3.5, 'the out-of-mana message must keep its %t as text')
+game.player.dead = true
+game:Fire("PLAYER_DEAD")
+game:Advance(3.0)
+sent = game.chat.sent
+assert(#sent == 3 and sent[3].text == "Healer has died. %t" and sent[3].at == 6.5, 'the death message must keep its %t as text')
+print('ok - %t stays as text in the death message and in the two mana messages')
