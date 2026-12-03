@@ -52,11 +52,12 @@
 -- is verified, and a state line.
 --
 -- The exact percent. The status block shows the exact percent of the
--- mana. It is a binary search over the "at or above" predicate, seven
--- questions for the whole range from 0 to 100. It costs reads, so it
--- runs only while the options page is shown: the page turns a switch on
--- and off, and the reader runs one search per poll while the switch is
--- on. That is two per second, under the four the specification allows.
+-- mana. It is a binary search over the "at or above" predicate, at most
+-- seven questions for the whole range from 0 to 100. It costs reads, so
+-- it runs only while the options page is shown: the page turns a switch
+-- on and off, and the reader runs one search per poll while the switch
+-- is on. That is two per second, under the four the specification
+-- allows.
 --
 -- Context asks this module for gate 9: whether the reader has an answer
 -- for a mana line.
@@ -355,6 +356,50 @@ function Reader.TakeFailedCast()
     if current == nil then return false end
     return current.failedCast() == true
 end
+
+-- The exact percent. The options page turns the switch on when it is
+-- shown and off when it is hidden. While the switch is on, the reader
+-- runs one search per poll and keeps the answer; while it is off,
+-- nothing is searched and there is no answer.
+local pageShown = false
+local percent = nil
+
+-- One binary search over the "at or above" predicate: the largest whole
+-- percent the mana still reaches. The range from 0 to 100 takes six or
+-- seven questions. A predicate without an answer ends the search
+-- without one.
+local function search()
+    local low, high = 0, 100
+    while low < high do
+        local middle = math.ceil((low + high) / 2)
+        local answer = Reader.AtLeast(middle)
+        if answer == true then
+            low = middle
+        elseif answer == false then
+            high = middle - 1
+        else
+            return nil
+        end
+    end
+    return low
+end
+
+-- The options page calls this on show and on hide.
+function Reader.SetPageShown(shown)
+    pageShown = shown == true
+end
+
+-- The exact percent of the last search, or nil while the page is hidden
+-- or when the strategy at work cannot answer.
+function Reader.ExactPercent()
+    if not pageShown then return nil end
+    return percent
+end
+
+ns.OnPoll(function()
+    if not pageShown then return end
+    percent = search()
+end)
 
 -- The reader tests itself at login and when the player leaves combat.
 -- Some events do not exist on a given build of the client, so every

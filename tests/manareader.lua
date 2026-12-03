@@ -407,3 +407,79 @@ assert(reader().TakeFailedCast() == false, 'and a failed cast is still no answer
 game:Advance(10)
 assert(#game.chat.sent == 1 and #game.printed == 0, 'and nothing else goes out')
 print('ok - with no strategy available the reader reports no answer, and the death line still goes out')
+
+-- The exact percent. It is a binary search over the "at or above"
+-- predicate, and it costs reads, so it runs only while the options page
+-- is shown. The page turns a switch on and off. While the switch is off,
+-- nothing is searched: a poll asks only what the monitor asks, which is
+-- the two thresholds while no episode is active. One search over 0 to
+-- 100 takes at most seven questions; 50 is the first question of the
+-- search, so at 50 percent it takes six. That is one search per poll,
+-- two a second, under the four the specification allows.
+local game = world(function(w) w.mana.secret = false end)
+local function reads(during)
+    local before = game.mana.reads
+    game:Advance(during)
+    return game.mana.reads - before
+end
+assert(reader().ExactPercent() == nil, 'while the page is hidden, there is no exact percent')
+assert(reads(5) == 20, 'with the page hidden, ten polls must ask the two thresholds each, 20 reads, and run no search')
+reader().SetPageShown(true)
+assert(reader().ExactPercent() == nil, 'the switch alone computes nothing: the next poll searches')
+assert(reads(0.5) == 8, 'a poll with the page shown at 50 percent asks the two thresholds and one search of six: 8 reads')
+assert(reader().ExactPercent() == 50, 'at 50000 of 100000 mana, the exact percent is 50')
+assert(reads(5) == 80, 'and one search runs per poll, never more: ten polls ask 80 reads')
+
+-- The exact percent is the floor of 100 times the mana over the maximum
+-- mana. Each row is a mana with that floor, written out. The search
+-- finds it on the poll after the mana changed.
+local PERCENTS = {
+    { 12345, 12 }, { 99999, 99 }, { 100000, 100 }, { 1, 0 }, { 0, 0 },
+    { 25999, 25 }, { 26000, 26 }, { 5000, 5 }, { 4999, 4 }, { 999, 0 }, { 1000, 1 },
+    { 33000, 33 }, { 50000, 50 },
+}
+for _, row in ipairs(PERCENTS) do
+    game.mana.current = row[1]
+    reads(0.5)
+    local found = reader().ExactPercent()
+    assert(found == row[2], 'at ' .. row[1] .. ' of 100000 mana, the exact percent must be ' .. row[2] .. ', not ' .. tostring(found))
+end
+-- The count of a search is a fact of the reader. The monitor asks its
+-- own predicates, and one more on a poll where an episode starts or
+-- ends. So the count is taken on a settled poll, where the monitor asks
+-- two: at 33 percent the search needs its seventh question, and at 50
+-- percent it needs six.
+game.mana.current = 33000
+reads(1)
+assert(reads(0.5) == 9, 'at 33000 mana, a settled poll asks the two predicates of the monitor and one search of seven: 9 reads')
+game.mana.current = 50000
+reads(1)
+assert(reads(0.5) == 8, 'at 50000 mana, a settled poll asks the two predicates of the monitor and one search of six: 8 reads')
+-- The same over a spread of mana values, by the rule of the
+-- specification itself.
+for current = 0, 100000, 7919 do
+    game.mana.current = current
+    game:Advance(0.5)
+    assert(reader().ExactPercent() == math.floor(100 * current / 100000),
+        'at ' .. current .. ' mana, the exact percent must be the floor of 100 times the mana over the maximum')
+end
+
+-- The switch off ends the search at once: no percent, and no read
+-- beyond the two thresholds per poll.
+reader().SetPageShown(false)
+assert(reader().ExactPercent() == nil, 'with the switch off, there is no exact percent')
+assert(reads(5) == 20, 'with the switch off, ten polls must ask the two thresholds each again, 20 reads')
+print('ok - the exact percent is a binary search that runs only while the page-shown switch is on')
+
+-- Under strategy C no predicate has an answer, so there is no exact
+-- percent, and the switch changes nothing. The self-test at the login
+-- probed strategy A once through the guard and found the mana hidden;
+-- from then on no poll reads the mana, with the page shown or not.
+game = world()
+game.player.inCombat = true
+local probing = game.mana.reads
+reader().SetPageShown(true)
+game:Advance(5)
+assert(reader().ExactPercent() == nil, 'under strategy C, there is no exact percent')
+assert(game.mana.reads == probing, 'under strategy C, no poll may read the mana, with the page shown or not')
+print('ok - under strategy C there is no exact percent, and no poll reads the mana')
