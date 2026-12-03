@@ -13,7 +13,7 @@ docker run --rm -v "$PWD:/w" -w /w nickblah/lua:5.1 lua tests/runtime.lua
 Every suite and luacheck in one command:
 
 ```sh
-set -e; for suite in runtime simulation manifest; do docker run --rm -v "$PWD:/w" -w /w nickblah/lua:5.1 lua "tests/$suite.lua"; done
+set -e; for suite in runtime simulation context announcer death manifest; do docker run --rm -v "$PWD:/w" -w /w nickblah/lua:5.1 lua "tests/$suite.lua"; done
 docker run --rm -v "$PWD:/w" -w /w pipelinecomponents/luacheck luacheck dist/HealerOOM
 ```
 
@@ -27,9 +27,12 @@ Luacheck does **not** enforce the Lua 5.1 syntax. It accepts `//`, bitwise opera
 
 | Suite | What it covers |
 | --- | --- |
-| `runtime.lua` | The entry point: the addon table, the defaults after a fresh login, the fallback to the default for a wrong saved value, the setters, the account-wide table, and the quiet load. |
+| `runtime.lua` | The entry point: the addon table, the defaults after a fresh login, the fallback to the default for a wrong saved value, the setters, the account-wide table, the quiet load, and the poll timer. |
 | `simulation.lua` | The headless game simulation itself: secrets, the clock, frames, the event furnace, the chat recorder, the group, the instance, the absent APIs, slash commands, and add-on metadata. A failure here is a failure of the simulation, not of the addon. |
-| `manifest.lua` | The shipped folder: every directive of the specification, the one saved variable, no icon, no dependency, the file order, and no stray file. |
+| `context.lua` | The gates: every gate in the order of the specification, the first failing gate, the three group types as exact matches, the role as the only healer test, the battleground and arena rules, the only-in-instance option, the channel, the lockdown, and the alive gate. |
+| `announcer.lua` | The queue and the send: the routing to Party, Raid, and a custom channel, the three-second spacing, the drop of a line that is too old or no longer true, the drop with a reason on an unavailable channel, under lockdown, with the restriction state above zero, and on a refused send, the priority, and that Say is never used. |
+| `death.lua` | The death line: once per death, again after the player is alive, the suppression and the clearing of the other lines while dead, and no line when any gate fails. |
+| `manifest.lua` | The shipped folder: every directive of the specification, the one saved variable, no icon, no dependency, the file order, no stray file, and that only the Announcer mentions the chat-send API. |
 
 Later tickets add their suites to the list in the CI workflow, to this table, and to the loop above.
 
@@ -43,6 +46,7 @@ game.player.role = "HEALER"
 game.group:SetParty(5)
 game:Login()
 game:Fire("PLAYER_DEAD")
+game:Advance(0.5)   -- the Announcer sends on the next poll
 assert(game.chat.sent[1].text == "Healer has died.", 'the group must hear of the death')
 print('ok - the group hears of the death')
 ```
@@ -98,6 +102,8 @@ game:Fire("UNIT_SPELLCAST_START", "player", "cast-1", 2006)
 
 `game:Fire(event, ...)` delivers the event to every frame that registered for it, in creation order, with the frame, the event, and the payload. A unit event reaches a frame that used `RegisterUnitEvent` only for the units it named. An error in a handler reaches the suite.
 
+The addon is loaded in every session, and it listens for the events of the specification: `ADDON_LOADED`, `PLAYER_LOGIN`, `PLAYER_DEAD`, `PLAYER_ALIVE`, `PLAYER_UNGHOST`, `ROLE_CHANGED_INFORM`, `GROUP_ROSTER_UPDATE`, and more with later tickets. So `game:Listens` answers for the addon too, and a scenario about the furnace alone uses event names of its own, as `simulation.lua` does.
+
 | Call | Answer |
 | --- | --- |
 | `game:Listens(event)` | True when any frame registered for the event. |
@@ -114,6 +120,8 @@ game:Advance(3.5)
 ```
 
 The session starts at `GetTime() == 0`. `game:Advance(seconds)` runs every timer and ticker that falls due, in order, and sets the clock to each due moment before the callback runs. `C_Timer.NewTicker(interval, callback, iterations)`, `C_Timer.NewTimer(duration, callback)`, and `C_Timer.After(duration, callback)` exist. The callback of a ticker and of a timer receives its handle, with `Cancel()`, `IsCancelled()`, and `Invoke()`. The clock also drives `time()`.
+
+The addon has one ticker of its own. It polls every 0.5 seconds from `PLAYER_LOGIN`, and the Announcer sends on a poll, never between two: a request raised at any moment goes out on the next poll, when the gates pass and three seconds passed since the last line. So a scenario advances the clock by at least half a second before it reads the recorder, and it writes the time it expects as a literal. When the login happens at time zero, the polls fall on the half seconds: 0.5, 1.0, 1.5, and so on.
 
 ### Read what the addon sent and printed
 
@@ -163,7 +171,7 @@ Each knob is a field of `game`. Set it, then fire the event or advance the clock
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `role` | `"NONE"` | `UnitGroupRolesAssigned`: `"HEALER"`, `"TANK"`, `"DAMAGER"`, or `"NONE"`. |
-| `dead`, `ghost` | `false` | `UnitIsDead`, `UnitIsGhost`, `UnitIsDeadOrGhost`: the life state. |
+| `dead`, `ghost` | `false` | `UnitIsDead`, `UnitIsGhost`, `UnitIsDeadOrGhost`: the life state. The addon follows the events `PLAYER_DEAD`, `PLAYER_ALIVE`, and `PLAYER_UNGHOST` and does not read these. Set them to keep the world coherent with the events a scenario fires. |
 | `inCombat` | `false` | `InCombatLockdown()` and `UnitAffectingCombat`: the combat state. |
 | `name` | `"Healer"` | `UnitName`. Store `game.secret:Wrap("Tank")` to hide a name. |
 | `exists`, `isPlayer` | `true` | `UnitExists`, `UnitIsPlayer`. `game.target.exists` is `false` until a scenario gives a target. |
@@ -242,6 +250,20 @@ game:Slash("/oom status")
 ```
 
 `SlashCmdList` exists in every session. `game:Slash(text)` matches the typed word against every `SLASH_<KEY><n>` global, without case, and runs the handler of the key with the rest of the line, as the client does. An unknown command raises.
+
+### The surfaces on the namespace
+
+The player sees a line in the chat, a printed line, or the page. A few answers of the addon have no face yet, because the page and the status command come with later tickets. A suite reads those through the namespace, the way those tickets will. Each is a public surface with one shape:
+
+| Call | Answer |
+| --- | --- |
+| `HealerOOM.Context.Evaluate(kind)` | The answer of Context for one announcement kind, a key of `HealerOOM.ANNOUNCEMENTS`: `allowed`, `firstFailing`, `reason`, the list `gates` of `{ n, name, ok, reason }` in the order of the specification, and the facts `role`, `groupSize`, `instanceType`, and `channel`. A gate's `ok` is `true`, `false`, or `nil` when the gate is not evaluated. |
+| `HealerOOM.Context.ChannelAvailable()` | Whether the channel of the settings can be used, and the reason when it cannot. |
+| `HealerOOM.Announcer.Request(kind, text, stillTrue)` | Raises a line the way a monitor does: the kind, the line, and a function that answers whether the line is still true. It answers whether the request was taken. The monitors of later tickets call this; a suite calls it when it needs a waiting line of a kind whose monitor is not built yet. |
+| `HealerOOM.Announcer.LastDrop()` | The last dropped line: `{ kind, text, reason, at }`, or `nil` when nothing was dropped. The status block and the status command read it. |
+| `HealerOOM.OnPoll(poller)` | Registers a function that receives every poll, with the time of the tick. The modules of the addon register theirs this way. |
+
+The answer of Context is the one place that knows a gate failed; the recorder only knows that no line came. So the context suite reads the answer, and the death suite reads the recorder.
 
 ### Add-on metadata
 

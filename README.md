@@ -6,11 +6,12 @@ The addon is open source under GPL-3.0-or-later. See [LICENSE](LICENSE).
 
 ## Status
 
-The addon is under construction. This repository holds the foundation:
+The addon is under construction. This repository holds the foundation and the first line:
 
 - The addon installs and loads on the Forever client, with the manifest of the specification.
 - The addon keeps one set of settings for all characters of the account. Every setting starts at its default, and a wrong or old saved value falls back to its default.
-- The addon announces nothing yet. The death line, the mana lines, the options page, and the `/oom` command come with the next tickets.
+- The addon sends "Healer has died." to the group when a healer dies in a group that matches the group type, outside a battleground. Every gate of the specification stands between a line and the chat, and the Announcer is the one module that sends.
+- The mana lines, the options page, and the `/oom` command come with the next tickets.
 
 The addon is not validated in the game. Nobody has run it in a Forever client yet.
 
@@ -48,7 +49,7 @@ The command `/oom` and the options page under Options, AddOns, Healer OOM are no
 The offline suites and luacheck run in Docker, from the repository root:
 
 ```sh
-set -e; for suite in runtime simulation manifest; do docker run --rm -v "$PWD:/w" -w /w nickblah/lua:5.1 lua "tests/$suite.lua"; done
+set -e; for suite in runtime simulation context announcer death manifest; do docker run --rm -v "$PWD:/w" -w /w nickblah/lua:5.1 lua "tests/$suite.lua"; done
 docker run --rm -v "$PWD:/w" -w /w pipelinecomponents/luacheck luacheck dist/HealerOOM
 ```
 
