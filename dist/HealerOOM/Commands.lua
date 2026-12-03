@@ -165,6 +165,28 @@ local function printStatus()
     say("first failing gate: " .. answer.firstFailing .. ", " .. gate.name .. ": " .. tostring(answer.reason))
 end
 
+-- test: one fixed line through the Announcer's Send, at once. The
+-- master switch applies; the group, role, and instance gates do not.
+-- The channel is checked by the send, and a lockdown or a restriction
+-- state does not stop the attempt: the send reports its outcome.
+local function printTest()
+    if ns.GetSetting("enabled") ~= true then
+        say("test line not sent: the master switch is off.")
+        return
+    end
+    local announcer = ns.Announcer
+    if type(announcer) ~= "table" or type(announcer.Send) ~= "function" then
+        say("test line not sent: the Announcer module is not loaded.")
+        return
+    end
+    local sent, reason = announcer.Send("Healer OOM test.")
+    if sent then
+        say("test line sent.")
+    else
+        say("test line not sent: " .. tostring(reason) .. ".")
+    end
+end
+
 -- Runs the word of the command. The rest of the line may be nil, empty,
 -- or padded with spaces, and the word matches without case.
 local function run(rest)
@@ -181,6 +203,8 @@ local function run(rest)
         setMaster(false)
     elseif word == "status" then
         printStatus()
+    elseif word == "test" then
+        printTest()
     else
         say('unknown word "' .. word .. '". Type /oom help for the words.')
     end

@@ -213,3 +213,94 @@ game:Slash("/oom status")
 assert(printed(game)[17] == "Healer OOM: role: not set. To let the lines go out, set your role to Healer in the group frames.",
     'a role that is not set must say how to set it')
 print('ok - a role that is not Healer says how to set it, in the role line and in the gate')
+
+-- test sends one fixed line through the Announcer's Send, at once, and
+-- skips the group, role, and instance gates: it works solo on a custom
+-- channel and in a battleground, where the automatic lines are held.
+-- The channel still applies, so the chat type and the target are the
+-- channel's own.
+local function sentLine(game)
+    return game.chat.sent[1]
+end
+game = world()
+game:Slash("/oom test")
+local line = sentLine(game)
+assert(line ~= nil and line.text == "Healer OOM test." and line.type == "PARTY" and line.target == nil,
+    'test must send "Healer OOM test." to the Party channel with no target')
+assert(line.at == 0 and #game.chat.sent == 1, 'test must send at once, not on a poll, and only once')
+assert(printed(game)[1] == "Healer OOM: test line sent.", 'test must say that the line went out')
+
+game = world({ channel = "RAID", groupType = "RAID" })
+game.group:SetRaid(8)
+game:Slash("/oom test")
+line = sentLine(game)
+assert(line.type == "RAID" and line.target == nil, 'test must send to the Raid channel with no target')
+
+game = world({ channel = "CUSTOM", customChannel = "healercd" })
+game.chat:Join("healercd")
+game:Slash("/oom test")
+line = sentLine(game)
+assert(line.type == "CHANNEL" and line.target == "healercd", 'test must send to the custom channel by name')
+
+game = world({ channel = "CUSTOM", customChannel = "healercd" })
+game.chat:Join("healercd")
+game.group:SetSolo()
+game.player.role = "NONE"
+game:Slash("/oom test")
+assert(#game.chat.sent == 1 and sentLine(game).type == "CHANNEL",
+    'test must send while the player is solo: the group and role gates are skipped')
+
+game = world()
+game.group:SetInstance("party", 5)
+game.instance:Enter("pvp", "Warsong Gulch")
+game.player.role = "NONE"
+game:Slash("/oom test")
+line = sentLine(game)
+assert(line ~= nil and line.text == "Healer OOM test." and line.type == "PARTY",
+    'test must send in a battleground: the group, role, and instance gates are skipped')
+print('ok - test sends one fixed line at once, to the channel, solo and in a battleground')
+
+-- test keeps the master switch, and it checks the channel and the send.
+-- A line that cannot go out prints the reason and sends nothing. The
+-- lockdown and the restriction state are not pre-checks: test attempts
+-- the send and reports what the send answered, because the manual
+-- announce exists for a key press under lockdown.
+local REFUSALS = {
+    { "the master switch is off", { enabled = false }, nil,
+        "Healer OOM: test line not sent: the master switch is off." },
+    { "the channel is not available", { channel = "RAID" }, nil,
+        "Healer OOM: test line not sent: the Raid channel is not available: you are not in a raid." },
+    { "the game refuses the send", nil, function(g) g.chat.refuse = "blocked" end,
+        "Healer OOM: test line not sent: the game refused the send." },
+    { "the game refuses the send and raises", nil, function(g) g.chat.refuse = "error" end,
+        "Healer OOM: test line not sent: the game refused the send." },
+}
+for _, entry in ipairs(REFUSALS) do
+    game = world(entry[2])
+    if entry[3] then entry[3](game) end
+    game:Slash("/oom test")
+    assert(#game.chat.sent == 0, 'test must send nothing when ' .. entry[1])
+    assert(printed(game)[1] == entry[4], 'when ' .. entry[1] .. ', test must print "' .. entry[4]
+        .. '", not "' .. tostring(printed(game)[1]) .. '"')
+end
+game = world(nil, function(w) w:RemoveApi("C_ChatInfo.SendChatMessage") end)
+game:Slash("/oom test")
+assert(#game.chat.sent == 0 and printed(game)[1] == "Healer OOM: test line not sent: this client cannot send addon chat.",
+    'test must print the reason when the client cannot send addon chat')
+
+-- Under lockdown and with a chat restriction state above zero, test
+-- still attempts the send and reports that it went out.
+local ATTEMPTS = {
+    { "the chat lockdown is on", function(g) g.chat.lockdown = true end },
+    { "the restriction state is activating", function(g) g.chat.restriction = 1 end },
+    { "the restriction state is active", function(g) g.chat.restriction = 2 end },
+}
+for _, entry in ipairs(ATTEMPTS) do
+    game = world()
+    entry[2](game)
+    game:Slash("/oom test")
+    assert(#game.chat.sent == 1 and sentLine(game).text == "Healer OOM test.",
+        'test must attempt the send when ' .. entry[1])
+    assert(printed(game)[1] == "Healer OOM: test line sent.", 'test must report the send when ' .. entry[1])
+end
+print('ok - test keeps the master switch, checks the channel, and attempts the send under lockdown')
