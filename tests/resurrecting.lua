@@ -234,6 +234,36 @@ assert(#game.chat.sent == 1 and game.chat.sent[1].text == "Resurrecting Tank.",
     'a build without UnitCastingInfo still announces the spells on the list')
 print('ok - the name fallback needs a plain name from UnitCastingInfo; without it the list still works')
 
+-- A target change does not change the line. The recipient is the one the
+-- game named when the cast was sent. The healer turns from the dead
+-- player to a living one between the cast start and the line, and the
+-- line still names the dead player. The turn happens between the cast
+-- sent and the cast start as well, and the line names the same player.
+-- The next resurrection, of the other player, names that one.
+local game = world()
+game.target.exists, game.target.isPlayer, game.target.dead, game.target.name = true, true, true, "Tank"
+resurrect(game, "Tank")
+game.target.name, game.target.dead = "Rogue", false
+game:Advance(0.5)
+local sent = game.chat.sent
+assert(#sent == 1 and sent[1].text == "Resurrecting Tank.",
+    'a target change after the cast start must not change the line: "Resurrecting Tank.", not "' .. tostring(sent[1] and sent[1].text) .. '"')
+game = world()
+game.target.exists, game.target.isPlayer, game.target.dead, game.target.name = true, true, true, "Tank"
+castSent(game, "Tank", "cast-1", RESURRECTION)
+game.target.name, game.target.dead = "Rogue", false
+castStarted(game, "cast-1", RESURRECTION)
+game:Advance(0.5)
+assert(game.chat.sent[1] ~= nil and game.chat.sent[1].text == "Resurrecting Tank.",
+    'a target change between the cast sent and the cast start must not change the line')
+game.target.name, game.target.dead = "Rogue", true
+resurrect(game, "Rogue", "cast-2", RESURRECTION)
+game:Advance(3)
+sent = game.chat.sent
+assert(#sent == 2 and sent[2].text == "Resurrecting Rogue." and sent[2].at == 3.5,
+    'the next resurrection names its own recipient, three seconds after the first line')
+print('ok - a target change after the cast sent does not change the line, and the next cast names its own recipient')
+
 -- A cast start exactly two seconds after the cast was sent is still the
 -- cast that was sent: the limit is two seconds, and the line goes out.
 game = world()
