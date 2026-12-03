@@ -131,6 +131,45 @@ for _, case in ipairs({
 end
 print('ok - a hidden cast ID or spell ID sends nothing and raises nothing')
 
+-- The resurrection spells are known by spell ID. Each of the five sends
+-- the line on its own: the client need not name the cast, because the
+-- ID is on the list.
+local RESURRECTION_SPELLS = {
+    { 2006, "Resurrection" }, { 7328, "Redemption" }, { 2008, "Ancestral Spirit" },
+    { 20484, "Rebirth" }, { 50769, "Revive" },
+}
+for _, spell in ipairs(RESURRECTION_SPELLS) do
+    local game = world()
+    castSent(game, "Tank", "cast-1", spell[1])
+    game.player.casting = nil
+    castStarted(game, "cast-1", spell[1])
+    game:Advance(0.5)
+    local sent = game.chat.sent
+    assert(#sent == 1 and sent[1].text == "Resurrecting Tank.",
+        spell[2] .. ' (' .. spell[1] .. ') must send "Resurrecting Tank." by its ID alone, not ' .. #sent .. ' lines')
+end
+print('ok - every resurrection spell on the list announces by its spell ID')
+
+-- A spell that is not on the list never announces by its ID, whatever
+-- the client names it: a heal, a buff, and a name that holds the word
+-- of a resurrection spell. The last row is a self-resurrect, cast on
+-- the healer: its spell is not on the list, so the group hears nothing
+-- of it, as the specification says.
+for _, spell in ipairs({
+    { 2061, "Flash Heal", "Tank" },
+    { 21562, "Power Word: Fortitude", "Tank" },
+    { 20707, "Soulstone Resurrection", "Healer" },
+    { 20608, "Reincarnation", "Healer" },
+}) do
+    local game = world()
+    game.spells[spell[1]] = spell[2]
+    resurrect(game, spell[3], "cast-1", spell[1])
+    game:Advance(2)
+    assert(#game.chat.sent == 0,
+        spell[2] .. ' (' .. spell[1] .. ') is not on the list and must send nothing, not ' .. #game.chat.sent .. ' lines')
+end
+print('ok - a spell that is not on the list announces nothing, and a self-resurrect is not on the list')
+
 -- A cast start exactly two seconds after the cast was sent is still the
 -- cast that was sent: the limit is two seconds, and the line goes out.
 game = world()

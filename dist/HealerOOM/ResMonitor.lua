@@ -12,6 +12,11 @@
 -- the target cannot change it. The client fires the two events moments
 -- apart; the two seconds are the limit the specification sets.
 --
+-- The spells. A resurrection is known by its spell ID. The list holds
+-- the five of the specification: Resurrection, Redemption, Ancestral
+-- Spirit, Rebirth, and Revive. A self-resurrect spell is not on the
+-- list, so it never announces.
+--
 -- The guard. The recipient may be a value the game hides. A hidden
 -- value is never compared, looked into, or branched on. The secret
 -- guard of the client, issecretvalue behind a type check and a
@@ -52,6 +57,22 @@ local record = nil
 -- The time between the cast sent and the cast start, in seconds.
 local WINDOW = 2.0
 
+-- The resurrection spells, by spell ID: Resurrection, Redemption,
+-- Ancestral Spirit, Rebirth, and Revive. The self-resurrect spells are
+-- not among them, so a self-resurrect never announces.
+local SPELLS = {
+    [2006] = true,
+    [7328] = true,
+    [2008] = true,
+    [20484] = true,
+    [50769] = true,
+}
+
+-- Whether the spell of a cast is a resurrection.
+local function isResurrection(spellID)
+    return SPELLS[spellID] == true
+end
+
 -- Raises the line with the name in place of %t.
 local function raise(name)
     local text = ns.GetSetting("resurrectMessage"):gsub("%%t", function() return name end)
@@ -77,6 +98,7 @@ local function onCastStarted(castID, spellID)
     if sent == nil then return end
     if GetTime() - sent.at > WINDOW then return end
     if plain(castID) ~= sent.castID or plain(spellID) ~= sent.spellID then return end
+    if not isResurrection(sent.spellID) then return end
     raise(sent.recipient)
 end
 
